@@ -144,7 +144,7 @@ jobs:
               gh release upload "$IMAGE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}" && exit 0
             elif gh release create "$IMAGE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
                 --title "CoCode iOS Linux image $IMAGE_TAG" \
-                --notes "Linux image for CoCode iOS (format 2). CoCode downloads and verifies it; it does not change the installed Cox or agents." \
+                --notes "Linux image for CoCode iOS (format 2). CoCode downloads and verifies it; it does not change the installed Cox or the agents Cox installed." \
                 "${assets[@]}"; then
               exit 0
             fi
@@ -364,7 +364,7 @@ jobs:
               gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}" && exit 0
             elif gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $prerelease \
                 --title "CoCode iOS $VERSION ($BUILD)" \
-                --notes "Unsigned CoCode iOS build. Sign CoCode-unsigned.ipa before installing. On first launch CoCode downloads the Linux image named in CoCodeGuest.json and verifies it. The image, Cox and the agents update separately from the app." \
+                --notes "Unsigned CoCode iOS build. Sign CoCode-unsigned.ipa before installing. On first launch CoCode downloads the Linux image named in CoCodeGuest.json and verifies it. The image and Cox update separately from the app; Cox installs and updates the agents." \
                 "${assets[@]}"; then
               exit 0
             fi

@@ -174,7 +174,7 @@ new file mode 100644
 index 0000000..6bf7b28
 --- /dev/null
 +++ b/Kernarium/Kernarium/CoCodeComponents.swift
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,451 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +import Combine
@@ -433,9 +433,12 @@ index 0000000..6bf7b28
 +                }
 +
 +                card {
-+                    Text("Cox and agents")
++                    Text("Cox")
 +                        .font(.headline)
 +                        .foregroundStyle(CoCodePalette.onSurface)
++                    Text("Install and update coding agents in Cox’s provider settings.")
++                        .font(.footnote)
++                        .foregroundStyle(CoCodePalette.onSurfaceVariant)
 +                    if let job = components.state?.job {
 +                        jobRow(job)
 +                    }
@@ -3059,7 +3062,7 @@ index e722b7d..40b3b7d 100644
 -                        "EROFS images and .\(GuestBundle.pathExtension) " +
 -                        "guest bundles are loaded from Documents."
 -                    )
-+                    Text("The Linux image, Cox and the agents update separately in Home › Components and updates. Your Linux files are kept on a separate disk.")
++                    Text("The Linux image and Cox update separately in Home › Components and updates. Install and update coding agents in Cox’s provider settings. Your Linux files are kept on a separate disk.")
                  }
  
                  Section("Background") {
@@ -3298,7 +3301,7 @@ new file mode 100644
 index 0000000..ed5421f
 --- /dev/null
 +++ b/Kernarium/Kernarium/Localizable.xcstrings
-@@ -0,0 +1,1606 @@
+@@ -0,0 +1,1616 @@
 +{
 +  "sourceLanguage": "en",
 +  "strings": {
@@ -3642,12 +3645,22 @@ index 0000000..ed5421f
 +        }
 +      }
 +    },
-+    "Cox and agents": {
++    "Cox": {
 +      "localizations": {
 +        "zh-Hans": {
 +          "stringUnit": {
 +            "state": "translated",
-+            "value": "Cox 与智能体"
++            "value": "Cox"
++          }
++        }
++      }
++    },
++    "Install and update coding agents in Cox’s provider settings.": {
++      "localizations": {
++        "zh-Hans": {
++          "stringUnit": {
++            "state": "translated",
++            "value": "请在 Cox 的提供商设置中安装和更新编程智能体。"
 +          }
 +        }
 +      }
@@ -4602,12 +4615,12 @@ index 0000000..ed5421f
 +        }
 +      }
 +    },
-+    "The Linux image, Cox and the agents update separately in Home › Components and updates. Your Linux files are kept on a separate disk.": {
++    "The Linux image and Cox update separately in Home › Components and updates. Install and update coding agents in Cox’s provider settings. Your Linux files are kept on a separate disk.": {
 +      "localizations": {
 +        "zh-Hans": {
 +          "stringUnit": {
 +            "state": "translated",
-+            "value": "Linux 镜像、Cox 和各智能体分别独立更新，可在首页的“组件与更新”中管理。你的 Linux 文件保存在单独的数据磁盘中。"
++            "value": "Linux 镜像和 Cox 可在首页的“组件与更新”中分别更新。请在 Cox 的提供商设置中安装和更新编程智能体。你的 Linux 文件保存在单独的数据磁盘中。"
 +          }
 +        }
 +      }
@@ -5114,7 +5127,7 @@ new file mode 100644
 index 0000000..0dfb330
 --- /dev/null
 +++ b/Kernarium/KernariumTests/CoCodeComponentsTests.swift
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,180 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +import CoreVideo
 +import Foundation
@@ -5215,8 +5228,7 @@ index 0000000..0dfb330
 +    private static let state = Data("""
 +    {"cox":{"state":"running"},"checking":false,
 +     "components":[
-+       {"id":"cox","name":"Cox","kind":"server","required":true,"installed":"0.2.31","latest":"0.2.32"},
-+       {"id":"codex","name":"Codex","kind":"agent","required":false,"installed":null,"latest":"0.171.0"}],
++       {"id":"cox","name":"Cox","kind":"server","required":true,"installed":"0.2.31","latest":"0.2.32"}],
 +     "job":{"id":"j1","component":"cox","action":"install","version":"0.2.32","state":"running",
 +            "message":"installing","startedAt":"2026-11-23T08:00:00.000Z","finishedAt":null}}
 +    """.utf8)
@@ -5224,9 +5236,8 @@ index 0000000..0dfb330
 +    @Test func theManagerStateDecodes() throws {
 +        let state = try CoCodeManagerAPI.decodeState(Self.state)
 +        #expect(state.cox.state == "running")
-+        #expect(state.components.map(\.id) == ["cox", "codex"])
++        #expect(state.components.map(\.id) == ["cox"])
 +        #expect(state.components[0].updateAvailable)
-+        #expect(!state.components[1].updateAvailable)
 +        #expect(state.job?.isRunning == true)
 +        #expect(throws: CoCodeManagerAPI.Failure.unavailable) {
 +            try CoCodeManagerAPI.decodeState(Data("{}".utf8))
@@ -5238,7 +5249,7 @@ index 0000000..0dfb330
 +        #expect(request.url?.absoluteString == "http://127.0.0.1:3774/v1/state")
 +        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
 +        #expect(request.httpShouldHandleCookies == false)
-+        #expect(CoCodeManagerAPI.componentPath("codex", action: "install") == "/v1/components/codex/install")
++        #expect(CoCodeManagerAPI.componentPath("cox", action: "install") == "/v1/components/cox/install")
 +        #expect(CoCodeManagerAPI.componentPath("../cox", action: "remove") == nil)
 +        #expect(CoCodeManagerAPI.componentPath("", action: "remove") == nil)
 +    }
@@ -5580,7 +5591,7 @@ new file mode 100644
 index 0000000..a24848e
 --- /dev/null
 +++ b/Kernarium/KernariumUITests/CoCodeHomeUITests.swift
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,114 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +import XCTest
 +
@@ -5685,7 +5696,6 @@ index 0000000..a24848e
 +        let found = XCTWaiter.wait(for: [installed], timeout: 60)
 +        attachScreenshot(of: app, named: "components")
 +        XCTAssertEqual(found, .completed, "Cox's installed version is \(version.label)")
-+        XCTAssertTrue(app.descendants(matching: .any)["componentRow-omo"].exists)
 +    }
 +
 +    @MainActor

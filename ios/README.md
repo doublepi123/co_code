@@ -1,6 +1,6 @@
 # CoCode for iOS
 
-CoCode for iOS is a foreground prototype that runs Cox and OMO on the device. Kernarium runs the ARM64 Linux guest, and the native shell opens the Cox web UI. Model inference uses the provider configured in Cox and requires a network connection.
+CoCode for iOS is a foreground prototype that runs Cox on the device. Kernarium runs the ARM64 Linux guest, and the native shell opens the Cox web UI. Install and update coding agents through Cox's provider settings. Model inference uses the provider configured in Cox and requires a network connection.
 
 ## Build the Linux image
 
@@ -13,15 +13,16 @@ docker buildx build \
   ios/guest
 ```
 
-The result is `build/ios/guest/cocode-linux.erofs`, a format 2 image. It holds Alpine with Node.js and the toolchain that builds `node-pty`, the component manager `/usr/lib/cocode/manager.mjs`, and read-only seeds of Cox and OMO at the versions pinned in the Dockerfile. The builder checks the filesystem before exporting it.
+The result is `build/ios/guest/cocode-linux.erofs`, a format 2 image. It holds Alpine with Node.js and the tools Cox's installers need, the toolchain that builds `node-pty`, the component manager `/usr/lib/cocode/manager.mjs`, and a read-only seed of Cox at the version pinned in the Dockerfile. The builder checks the filesystem before exporting it.
 
 ## Independent updates
 
-The Linux image, Cox, the agents and the app are versioned separately:
+The Linux image, Cox and the app are versioned separately:
 
-- On its first boot the manager copies each seed to `/opt/cocode/components/<id>/<version>` on the persistent disk and links `/opt/cocode/bin`. A later image never changes an installed component.
-- The manager runs Cox and serves guest port `3774`, which the host publishes on iOS loopback only. Every request needs the local login password. It installs, updates and removes Cox and the agents (OMO, Oh My Pi, Codex, Claude Code, OpenCode, Grok, Pi) from npm or their releases, verifies them in a staging directory and switches them atomically. Cox restarts after its own update.
-- CoCode's Home › Components and updates shows each part. A new image comes from the `ios-image-channel` release asset `CoCodeGuest-v2.json`; CoCode verifies it and puts it in place the next time it opens.
+- On its first boot the manager copies the Cox seed to `/opt/cocode/components/cox/<version>` on the persistent disk and links `/opt/cocode/bin`. A later image never changes an installed component.
+- The manager runs Cox and serves guest port `3774`, which the host publishes on iOS loopback only. Every request needs the local login password. It installs and updates Cox from npm, verifies it in a staging directory and switches it atomically. Cox restarts after its own update. It does not manage coding agents; Cox installs, updates and removes them under `/root/.cox` from its provider settings.
+- Existing disks keep any previously installed agent components under `/opt/cocode/components/<id>` and their `/opt/cocode/bin` links; CoCode stops managing them without deleting or changing them.
+- CoCode's Home › Components and updates shows Cox and the Linux image. Coding agents are managed in Cox's provider settings. A new image comes from the `ios-image-channel` release asset `CoCodeGuest-v2.json`; CoCode verifies it and puts it in place the next time it opens.
 - The app is updated through TestFlight or the App Store. An installed image of another format is replaced with the one the app names.
 
 ## GitHub Actions build
@@ -43,9 +44,9 @@ The [iOS Simulator QA workflow](../.github/workflows/ios-simulator-qa.yml) can b
 Follow the host build and installation steps in [host/README.md](host/README.md). Then run the following on the installed CoCode app:
 
 1. Open Cox and create a project under `/root/projects`. Open its terminal, run `git init`, then run `printf '%s\n' cocode-ios-pty`. Pass when the terminal streams the standalone line `cocode-ios-pty`.
-2. Configure a model and select OMO. Ask it to create `device-probe.txt` containing `cocode-ios-device`, then run `git status --short` and show its output. Pass when Cox shows both the file and the command result.
+2. In Cox's provider settings, install OMO and configure a model. Ask it to create `device-probe.txt` containing `cocode-ios-device`, then run `git status --short` and show its output. Pass when Cox shows both the file and the command result.
 3. Force quit and reopen CoCode. Pass when the same project and conversation are visible and `cat device-probe.txt` returns `cocode-ios-device`.
 
-Capture the device model and system version, the build revision, a screenshot of Cox after boot, the terminal and Agent results, and the reopened project. Keep the local password and provider credentials out of captures.
+Capture the device model and system version, the build revision, a screenshot of Cox after boot, the terminal and OMO results, and the reopened project. Keep the local password and provider credentials out of captures.
 
 The guest scripts and this guide are MIT licensed with CoCode. The code under `host/` that modifies or embeds Kernarium follows [Kernarium's GPL-2.0-or-later licensing](https://github.com/imxieyi/Kernarium/blob/b14aa9e6da9df15f467d8aad0090888373cc9b21/LICENSES/README.md). Third-party packages keep their respective licenses.

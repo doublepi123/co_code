@@ -1,21 +1,14 @@
 #!/usr/bin/env node
 // allow: SIZE_OK -- The guest contract requires a single-file manager with no npm dependencies.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, readlinkSync } from 'node:fs';
-import { access, copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile, chmod } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 
 const definitions = [
   { id: 'cox', name: 'Cox', kind: 'server', required: true, pkg: '@doublepi123/cox', bin: 'cox' },
-  { id: 'omo', name: 'OMO Native', kind: 'agent', required: false, pkg: 'omo-ai', bin: 'omo' },
-  { id: 'omp', name: 'Oh My Pi', kind: 'agent', required: false, bin: 'omp' },
-  { id: 'codex', name: 'Codex', kind: 'agent', required: false, pkg: '@openai/codex', bin: 'codex' },
-  { id: 'claude', name: 'Claude Code', kind: 'agent', required: false, pkg: '@anthropic-ai/claude-code', bin: 'claude' },
-  { id: 'opencode', name: 'OpenCode', kind: 'agent', required: false, pkg: '@opencode/cli', bin: 'opencode' },
-  { id: 'grok', name: 'Grok', kind: 'agent', required: false, pkg: '@xai-official/grok', bin: 'grok' },
-  { id: 'pi', name: 'Pi', kind: 'agent', required: false, pkg: '@earendil-works/pi-coding-agent', bin: 'pi' },
 ];
 const byId = new Map(definitions.map(component => [component.id, component]));
 const root = resolve(process.env.COCODE_ROOT ?? '/opt/cocode');
@@ -51,31 +44,12 @@ function run(command, args, options = {}) {
 }
 function tail(text) { return text.trim().split('\n').slice(-8).join('\n'); }
 function validVersion(version) { return /^(latest|[0-9A-Za-z][0-9A-Za-z.+-]{0,63})$/.test(version); }
-async function ompRelease(version = 'latest') {
-  const endpoint = version === 'latest'
-    ? 'latest'
-    : 'tags/v' + encodeURIComponent(version);
-  const release = await fetchJson('https://api.github.com/repos/can1357/oh-my-pi/releases/' + endpoint);
-  if (release.draft || release.prerelease || typeof release.tag_name !== 'string') throw new Error('OMP release is unavailable');
-  return release;
-}
 async function resolveVersion(component, requested) {
-  if (component.id === 'omp') {
-    const release = await ompRelease(requested);
-    const version = release.tag_name.replace(/^v/, '');
-    if (!validVersion(version) || (requested !== 'latest' && requested !== version)) throw new Error('Invalid OMP release tag');
-    return version;
-  }
   if (requested !== 'latest') return requested;
   const result = await run('npm', ['view', component.pkg + '@latest', 'version'], { timeout: 120000 });
   const version = result.stdout.trim();
   if (!validVersion(version) || version === 'latest') throw new Error('npm returned an invalid version');
   return version;
-}
-async function fetchJson(url) {
-  const response = await fetch(url, { headers: { 'user-agent': 'CoCode-component-manager', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(120000) });
-  if (!response.ok) throw new Error('GET ' + url + ' returned HTTP ' + response.status);
-  return await response.json();
 }
 async function switchCurrent(id, version) { return await switchCurrentAt(componentPath(id), version); }
 async function switchCurrentAt(dir, version) {
@@ -99,18 +73,13 @@ async function install(component, requested, announce = true, targetDir = compon
   const cache = join(staging, '.npm-cache');
   try {
     if (announce) log('installing ' + component.name + ' ' + version);
-    if (component.id === 'omp') await installOmp(component, version, staging);
-    else {
-      await run('npm', ['install', '--global', '--prefix', staging, '--no-fund', '--no-audit', '--no-update-notifier', '--cache', cache, component.pkg + '@' + version], { timeout: 1800000, env: { ...process.env, npm_config_nodedir: '/usr' } });
-      if (component.id === 'cox') {
-        const pty = join(staging, 'lib/node_modules/@doublepi123/cox/node_modules/node-pty');
-        await run('npx', ['--yes', 'node-gyp', 'rebuild', '--nodedir=/usr'], { cwd: pty, timeout: 1800000 });
-        if (!(await exists(join(pty, 'build/Release/pty.node')))) throw new Error('node-pty rebuild did not produce pty.node');
-        await rm(join(pty, 'prebuilds'), { recursive: true, force: true });
-      }
-      const packageJson = JSON.parse(await readFile(join(staging, 'lib/node_modules', component.pkg, 'package.json'), 'utf8'));
-      if (packageJson.version !== version) throw new Error('installed package version ' + packageJson.version + ' does not match ' + version);
-    }
+    await run('npm', ['install', '--global', '--prefix', staging, '--no-fund', '--no-audit', '--no-update-notifier', '--cache', cache, component.pkg + '@' + version], { timeout: 1800000, env: { ...process.env, npm_config_nodedir: '/usr' } });
+    const pty = join(staging, 'lib/node_modules/@doublepi123/cox/node_modules/node-pty');
+    await run('npx', ['--yes', 'node-gyp', 'rebuild', '--nodedir=/usr'], { cwd: pty, timeout: 1800000 });
+    if (!(await exists(join(pty, 'build/Release/pty.node')))) throw new Error('node-pty rebuild did not produce pty.node');
+    await rm(join(pty, 'prebuilds'), { recursive: true, force: true });
+    const packageJson = JSON.parse(await readFile(join(staging, 'lib/node_modules', component.pkg, 'package.json'), 'utf8'));
+    if (packageJson.version !== version) throw new Error('installed package version ' + packageJson.version + ' does not match ' + version);
     const executable = join(staging, 'bin', component.bin);
     if (!(await exists(executable))) throw new Error('missing executable ' + component.bin);
     await rm(cache, { recursive: true, force: true });
@@ -120,7 +89,6 @@ async function install(component, requested, announce = true, targetDir = compon
     if (targetDir === componentPath(component.id)) {
       await switchCurrent(component.id, version);
       await refreshBin(component);
-      if (component.id !== 'cox') await removeOldVersions(component.id, version);
     }
     if (announce) log(component.name + ' ' + version + ' installed');
     return version;
@@ -128,27 +96,6 @@ async function install(component, requested, announce = true, targetDir = compon
     await rm(staging, { recursive: true, force: true });
     throw error;
   }
-}
-async function installOmp(component, version, staging) {
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  if (process.arch !== 'arm64' && process.arch !== 'x64') throw new Error('Unsupported OMP architecture: ' + process.arch);
-  const release = await ompRelease(version);
-  const assetName = 'omp-linux-musl-' + arch;
-  const sumsAsset = release.assets?.find(asset => asset.name === 'SHA256SUMS.txt');
-  const binaryAsset = release.assets?.find(asset => asset.name === assetName);
-  if (!sumsAsset || !binaryAsset || release.tag_name.replace(/^v/, '') !== version) throw new Error('OMP release assets are incomplete');
-  const sumsResponse = await fetch(sumsAsset.browser_download_url, { signal: AbortSignal.timeout(120000) });
-  const binaryResponse = await fetch(binaryAsset.browser_download_url, { signal: AbortSignal.timeout(120000) });
-  if (!sumsResponse.ok || !binaryResponse.ok) throw new Error('OMP asset download failed');
-  const sums = await sumsResponse.text();
-  const entry = sums.split('\n').find(line => line.trim().endsWith('  ' + assetName) || line.trim().endsWith(' *' + assetName));
-  const expected = entry?.trim().split(/\s+/)[0];
-  const bytes = Buffer.from(await binaryResponse.arrayBuffer());
-  if (!expected || createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error('OMP SHA-256 verification failed');
-  await mkdir(join(staging, 'bin'), { recursive: true });
-  const executable = join(staging, 'bin', component.bin);
-  await writeFile(executable, bytes, { mode: 0o755 });
-  await chmod(executable, 0o755);
 }
 async function removeOldVersions(id, keep) {
   const dir = componentPath(id);
@@ -180,10 +127,6 @@ async function copyTree(from, to) {
     else if (entry.isSymbolicLink()) await symlink(await (await import('node:fs/promises')).readlink(src), dst);
     else await copyFile(src, dst);
   }
-}
-async function removeComponent(component) {
-  await rm(join(binRoot, component.bin), { force: true });
-  await rm(componentPath(component.id), { recursive: true, force: true });
 }
 async function ensurePassword() {
   const passwordFile = '/root/.cocode-password';
@@ -269,7 +212,6 @@ async function stopCox() {
   stoppingCox = false;
 }
 async function latestFor(component) {
-  if (component.id === 'omp') return await resolveVersion(component, 'latest');
   return (await run('npm', ['view', component.pkg + '@latest', 'version'], { timeout: 120000 })).stdout.trim();
 }
 function stateBody() {
@@ -305,28 +247,24 @@ function authorized(request, password) {
   const supplied = Buffer.from(match[1]); const expected = Buffer.from(password);
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
-function beginJob(component, action, version) {
+function beginJob(component, version) {
   const startedAt = new Date().toISOString();
-  const job = { id: randomBytes(12).toString('hex'), component: component.id, action, version, state: 'running', message: 'running', startedAt, finishedAt: null };
+  const job = { id: randomBytes(12).toString('hex'), component: component.id, action: 'install', version, state: 'running', message: 'running', startedAt, finishedAt: null };
   state.job = job;
   void (async () => {
     try {
-      if (action === 'install') {
-        const installed = await install(component, version ?? 'latest');
-        if (component.id === 'cox') {
-          // Cox starts slowly in the iOS guest; the job ends once the new
-          // version is in place and restarting, and the state reports when it answers.
-          await stopCox();
-          await removeOldVersions('cox', installed);
-          void startCox(passwordForJobs);
-        }
-        job.version = installed; job.message = installed + ' installed';
-      } else await removeComponent(component);
+      const installed = await install(component, version ?? 'latest');
+      // Cox starts slowly in the iOS guest; the job ends once the new
+      // version is in place and restarting, and the state reports when it answers.
+      await stopCox();
+      await removeOldVersions('cox', installed);
+      void startCox(passwordForJobs);
+      job.version = installed; job.message = installed + ' installed';
       job.state = 'succeeded';
-      log(component.name + ' ' + (action === 'install' ? job.version + ' installed' : 'removed'));
+      log(component.name + ' ' + installed + ' installed');
     } catch (error) {
       job.state = 'failed'; job.message = error instanceof Error ? tail(error.message) : String(error);
-      log(component.name + ' ' + action + ' failed: ' + job.message.replaceAll('\n', ' | '));
+      log(component.name + ' install failed: ' + job.message.replaceAll('\n', ' | '));
     } finally { job.finishedAt = new Date().toISOString(); }
   })();
   return job;
@@ -355,11 +293,7 @@ function createApi(password) {
       const version = match[2] === 'install' ? body.version ?? 'latest' : null;
       if (match[2] === 'install' && (typeof version !== 'string' || !validVersion(version))) return json(response, 400, { error: 'invalid version' });
       if (state.job?.state === 'running') return json(response, 409, { error: 'job already running' });
-      if (match[2] === 'install') {
-        const job = beginJob(component, 'install', version);
-        return json(response, 202, { job });
-      }
-      const job = beginJob(component, 'remove', null);
+      const job = beginJob(component, version);
       return json(response, 202, { job });
     }
     return json(response, 404, { error: 'not found' });
