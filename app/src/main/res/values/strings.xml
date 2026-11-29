@@ -10,7 +10,7 @@
     <string name="runtime_notification_channel_description">Keeps the on-device Cox server running</string>
     <string name="runtime_notification_title">Cox</string>
     <string name="runtime_notification_setup">Setting up the Linux environment</string>
-    <string name="runtime_notification_updating">Updating Cox and agents</string>
+    <string name="runtime_notification_updating">Updating Cox</string>
     <string name="runtime_notification_starting">Starting Cox</string>
     <string name="runtime_notification_running">Running at %1$s</string>
     <string name="runtime_notification_stopping">Stopping Cox</string>
@@ -52,8 +52,8 @@
     <string name="status_problem">Problem</string>
     <string name="status_unsupported">Not supported</string>
 
-    <string name="setup_intro">Installs a small Linux system on this phone and runs Cox with your coding agents inside it. Your projects and sessions stay on the device.</string>
-    <string name="setup_fact_contents">Alpine Linux, Node.js, Git, the servers you pick and agent CLIs</string>
+    <string name="setup_intro">Installs a small Linux system on this phone and runs Cox. Install, update, remove and sign in to coding agents in Cox provider settings. Your projects and sessions stay on the device.</string>
+    <string name="setup_fact_contents">Alpine Linux, Node.js, Git and Cox</string>
     <string name="setup_fact_size">About 1.2 GB to download and store</string>
     <string name="setup_fact_wifi">Wi-Fi recommended</string>
     <string name="setup_fact_time">Takes a few minutes and keeps going in the background</string>
@@ -92,30 +92,11 @@
     <string name="log_empty">No output yet.</string>
     <string name="copy_log">Copy log</string>
 
-    <!-- Agent selection -->
-    <string name="agents_title">Coding agents</string>
-    <string name="agents_hint">Choose at least one agent. CLIs are installed on PATH; Cursor uses the SDK included with Cox.</string>
-    <string name="agents_apply">Apply</string>
-    <string name="agents_none_selected">Select at least one coding agent.</string>
-    <string name="agents_hint_installed">Checking an agent installs it next to the ones you have. Unchecking an installed agent and tapping Apply uninstalls it.</string>
-    <string name="agents_will_install">Will install</string>
-    <string name="agents_will_remove">Will uninstall</string>
-    <plurals name="agents_remove_title">
-        <item quantity="one">Uninstall %1$s?</item>
-        <item quantity="other">Uninstall %1$s?</item>
-    </plurals>
-    <string name="agents_remove_list">Uninstalled: %1$s</string>
-    <string name="agents_add_list">Installed: %1$s</string>
-    <string name="agents_keep_list">Kept as they are: %1$s</string>
-    <string name="agents_remove_body">Only the agents you unchecked are uninstalled; adding an agent never removes another. Their settings and sign-ins in the home folder and your projects are kept, so you can check them again later. The local server restarts if it is running.</string>
-    <string name="agents_remove_confirm">Uninstall</string>
-
     <!-- Details -->
     <string name="detail_abi">Processor</string>
     <string name="detail_alpine">Alpine Linux</string>
     <string name="detail_node">Node.js</string>
     <string name="detail_t3">Cox</string>
-    <string name="detail_agents">Agents</string>
     <string name="detail_disk_used">Disk used</string>
     <string name="detail_free_space">Free space</string>
     <string name="unknown_value">—</string>
@@ -208,7 +189,7 @@
 
     <!-- Runtime dialogs -->
     <string name="repair_dialog_title">Repair the Linux system?</string>
-    <string name="repair_dialog_body">This stops the local server, deletes the Linux system and installs it again with the servers and agents you picked, which downloads about 1.2 GB. Your projects are kept when possible.</string>
+    <string name="repair_dialog_body">This stops the local server, deletes the Linux system and installs it again with Cox, which downloads about 1.2 GB. Your projects are kept when possible.</string>
     <string name="uninstall_dialog_title">Uninstall the local server?</string>
     <string name="uninstall_dialog_body">This stops the local server and deletes the Linux system from this phone, including both servers, projects, sessions and settings stored inside it. Saved servers are not affected.</string>
     <string name="uninstall_dialog_body_shared">This stops the local server and deletes the Linux system from this phone, including everything stored inside it, such as the Codex sign-in and sessions. The CoCode/ folder on your phone\'s storage is kept, including the Codex config and the Claude Code sign-ins and sessions in it. Saved servers are not affected.</string>
@@ -300,7 +281,6 @@
     <string name="step_install_packages">Install system packages</string>
     <string name="step_copy_environment">Copy the current Linux system</string>
     <string name="step_install_server">Install selected servers</string>
-    <string name="step_install_agents">Install agent CLIs</string>
     <string name="step_verify">Check the installation</string>
 
     <!-- Cancel and confirm -->
@@ -311,8 +291,6 @@
     <string name="msg_mirrors_unreachable">This device can\'t reach the package mirrors (Alpine, npm). Check the network or VPN, then try again.</string>
     <string name="msg_packages_failed">Unable to install Linux packages. Check the network and retry.</string>
     <string name="msg_server_install_failed">Unable to download or verify the Cox server.</string>
-    <string name="msg_agent_install_failed">Unable to install the selected agent CLIs from npm.</string>
-    <string name="msg_agents_required">Select at least one agent.</string>
     <string name="msg_pty_smoke_failed">The bundled node-pty does not work in the guest. The install is incomplete.</string>
     <string name="msg_port_in_use">Port %1$s is in use by another app</string>
     <string name="msg_server_exited_during_start">Cox exited during startup</string>
@@ -328,8 +306,7 @@
     <string name="msg_progress_unpacking">Unpacking the Linux userland</string>
     <string name="msg_progress_installing_packages">Installing system packages</string>
     <string name="msg_progress_installing_server">Installing Cox</string>
-    <string name="msg_progress_installing_agents">Installing agent CLIs</string>
-    <string name="msg_progress_verifying">Checking Node.js, Cox and the agent CLIs</string>
+    <string name="msg_progress_verifying">Checking Node.js and Cox</string>
     <string name="msg_progress_activating">Activating the environment</string>
     <string name="msg_progress_done">Done</string>
     <string name="msg_progress_copying_environment">Copying the current Linux system</string>
@@ -356,11 +333,11 @@
     <!-- Remote server protocol -->
 
     <string name="cox_settings_title">Cox settings</string>
-    <string name="cox_settings_hint">Configure model service URLs, API keys, protocols and models in Cox, then bind them to your agents. Agent installation and authentication are managed in Cox.</string>
+    <string name="cox_settings_hint">Configure model services and install, update, remove, and sign in to coding agents in Cox provider settings.</string>
     <string name="cox_model_center">Model center</string>
-    <string name="cox_agent_settings">Agent settings and installation</string>
-    <string name="cox_settings_start_hint">Cox starts automatically when needed. Cursor uses the bundled SDK. Antigravity and ACP agents use Cox installers; Fx and Muse require an executable configured in Cox.</string>
+    <string name="cox_agent_settings">Provider settings</string>
+    <string name="cox_settings_start_hint">Cox starts automatically when needed. Agents are installed, updated, removed and signed in through Cox provider settings.</string>
     <string name="cox_settings_setup_hint">Set up Cox first. Settings are available when setup or maintenance finishes.</string>
-    <string name="agent_bundled">Included with Cox</string>
-    <string name="cox_settings_update_hint">Update Cox to 0.1.21 or newer using Check for updates in Details to use the model center. Agent settings are still available.</string>
+
+    <string name="cox_settings_update_hint">Update Cox to 0.1.21 or newer using Check for updates in Details to use the model center. Provider settings remain available.</string>
 </resources>

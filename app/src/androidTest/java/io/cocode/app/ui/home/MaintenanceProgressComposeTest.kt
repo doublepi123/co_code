@@ -26,8 +26,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Adding agents while a T3 Code update is on offer: the progress is generic maintenance. It must
- * not say T3 Code is being updated or list the offer's versions (ARM64 E2E regression).
+ * A server change while a Cox update is on offer: the progress is generic maintenance. It must
+ * not say Cox is being updated or list the offer's versions (ARM64 E2E regression).
  */
 @RunWith(AndroidJUnit4::class)
 class MaintenanceProgressComposeTest {
@@ -36,11 +36,10 @@ class MaintenanceProgressComposeTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun addingAgentsNeverClaimsACoxUpdate() {
+    fun serverMaintenanceNeverClaimsACoxUpdate() {
         val offer =
             RuntimeUpdate(
                 t3 = VersionChange(current = "0.1.6-pw.5", target = "0.1.6-pw.6"),
-                agents = emptyList(),
             )
         compose.setContent {
             CoCodeTheme {
@@ -59,7 +58,6 @@ class MaintenanceProgressComposeTest {
                                 abi = "arm64-v8a",
                                 alpineVersion = "3.21.0",
                                 t3Version = "0.1.6-pw.5",
-                                agents = mapOf("opencode" to "1.0.0"),
                                 nodeVersion = "22.0.0",
                                 diskUsageBytes = null,
                                 freeSpaceBytes = null,
@@ -86,7 +84,7 @@ class MaintenanceProgressComposeTest {
 
         compose.onNodeWithText(context.getString(R.string.updating_title)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.step_install_server)).performScrollTo().assertIsDisplayed()
-        // The unrelated T3 Code offer is not shown as this operation's target.
+        // The unrelated Cox offer is not shown as this operation's target.
         compose.onNodeWithText("0.1.6-pw.6", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Updating T3 Code", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Install T3 Code", substring = true).assertDoesNotExist()

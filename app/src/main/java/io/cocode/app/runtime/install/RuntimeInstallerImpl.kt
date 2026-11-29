@@ -53,15 +53,12 @@ class RuntimeInstallerImpl(
         if (metadata.abi != abi) return null
         val servers = installedServerVersions(paths.rootfs, metadata)
         if (servers.isEmpty()) return null
-        val agents =
-            metadata.agents.filter { (id, _) ->
-                manifest.agent(id)?.let { InstalledComponents.agentFilesPresent(paths.rootfs, it) } == true
-            }
+        // Metadata written before Cox owned coding agents may still carry an `agents` map; it decodes
+        // (unknown keys are ignored) and is dropped here, while the agent files in the rootfs stay.
         val normalized =
             metadata.copy(
                 schemaVersion = 2,
                 servers = servers.mapKeys { (kind, _) -> kind.id },
-                agents = agents,
                 t3Version = servers[ServerKind.T3] ?: "",
             )
         if (normalized != metadata) {
@@ -77,13 +74,12 @@ class RuntimeInstallerImpl(
 
     override suspend fun install(
         report: InstallReporter,
-        agents: Set<String>,
         servers: Set<ServerKind>,
     ): InstalledRuntime {
         paths.root.mkdirs()
         recover()
         val proot = suite()
-        return installer.install(report, proot, agents, servers)
+        return installer.install(report, proot, servers)
     }
 
     override suspend fun update(
@@ -96,25 +92,14 @@ class RuntimeInstallerImpl(
         return installer.update(report, proot, versions)
     }
 
-    override suspend fun applyAgents(
-        report: InstallReporter,
-        selected: Set<String>,
-    ): InstalledRuntime {
-        paths.root.mkdirs()
-        recover()
-        val proot = suite()
-        return installer.applyAgents(report, proot, selected)
-    }
-
     override suspend fun applyServers(
         report: InstallReporter,
         selected: Set<ServerKind>,
-        agents: Set<String>,
     ): InstalledRuntime {
         paths.root.mkdirs()
         recover()
         val proot = suite()
-        return installer.applyServers(report, proot, selected, agents)
+        return installer.applyServers(report, proot, selected)
     }
 
     override fun discardEnvironment() {

@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
-import io.cocode.app.runtime.AgentsState
 import io.cocode.app.runtime.RuntimeInfo
 import io.cocode.app.runtime.RuntimeState
 import io.cocode.app.runtime.RuntimeUpdateState
@@ -93,7 +92,6 @@ internal class HomeActions(
     val onUpdate: () -> Unit = {},
     val onCheckForUpdates: () -> Unit = {},
     val onDismissUpdateFailure: () -> Unit = {},
-    val onAgentsChange: (Set<String>) -> Unit = {},
     val onOpenCoxSettings: (CoxSettingsPage) -> Unit = {},
 )
 
@@ -121,8 +119,6 @@ internal fun HomeScreen(
     autoOpenLocal: Boolean? = null,
     /** Update check and the outcome of the last update of the local server. */
     updates: RuntimeUpdateState = RuntimeUpdateState(),
-    /** Available agents, the saved selection and the installed versions. */
-    agents: AgentsState = AgentsState(),
     /** Local servers: picked, installed and active. */
     localServers: ServersState = ServersState(),
     /**
@@ -192,8 +188,6 @@ internal fun HomeScreen(
                         onUpdate = actions.onUpdate,
                         onCheckForUpdates = actions.onCheckForUpdates,
                         onDismissUpdateFailure = actions.onDismissUpdateFailure,
-                        agents = agents,
-                        onAgentsChange = actions.onAgentsChange,
                         servers = localServers,
                         onOpenCoxSettings = actions.onOpenCoxSettings,
                         modifier = Modifier.revealOnEnter(1, animate),

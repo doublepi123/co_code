@@ -6,13 +6,12 @@
 
 [中文](README.md)
 
-**CoCode runs a coding-agent server locally on an Android phone — no computer, no root.**
+**CoCode runs Cox locally on an Android phone.** CoCode installs and updates Cox and its Alpine environment. Install, update, remove and sign in to coding agents through Cox provider settings.
 
 CoCode is derived from AndChamber (MIT) and runs **Cox** in an Alpine Linux environment under PRoot (no root). Local installation, updates, page authentication and model configuration are dedicated to Cox. OpenChamber installation and remote connections are retired. Cox retains the T3 Code protocol, so existing compatible server records continue to work.
 
-- **Pick your agents**: install OMO Native, Oh My Pi, Codex, Claude Code, OpenCode, Grok and Pi; Cursor uses Cox's bundled SDK. Adding one preserves the others; removal requires confirmation and retains projects and home configuration.
 - **Model center**: open Cox's model center from Home to configure service URLs, API keys, protocols, models and agent bindings. Cox starts automatically when needed and owns the saved configuration and secrets.
-- **Agent settings**: manage authentication, Antigravity and ACP registry installers in Cox. Fx and Muse require an upstream executable configured in Cox. CoCode no longer signs into Codex or reads/displays its login status.
+- **Provider settings**: manage agent installation, updates, removal and sign-in in Cox. The model center configures service URLs, API keys, protocols, models and bindings.
 - **App update prompt**: checks this project's GitHub Releases on opening, including 0.x prereleases, and offers the download page. No automatic installation or task interruption.
 - **Distinct icon**: a phone with a terminal prompt, not the AndChamber cube.
 - No phone-control or browser-control tools.
@@ -26,7 +25,7 @@ Runtime errors are notified natively; agent notifications from the web UI are no
 | Alpine Linux | 3.24.1 (pinned URL and SHA-256 per ABI) |
 | Node.js | Alpine 24.x |
 | Cox server | npm `@doublepi123/cox`, resolves latest on install, bundled fallback 0.1.96 (T3 Code protocol); node-pty rebuilt inside Alpine |
-| Coding-agent CLIs | `omo-ai` (OMO Native, coupled to the installed Cox server's `OMO_VERSION`), `can1357/oh-my-pi` standalone musl release binary (Oh My Pi, verified against `SHA256SUMS.txt`), `@openai/codex` (Codex), `@anthropic-ai/claude-code` (Claude Code), `@opencode/cli` (OpenCode), `@xai-official/grok` (Grok), `@earendil-works/pi-coding-agent` (Pi) |
+| Cox updates | npm package `@doublepi123/cox`; update checks are managed by CoCode |
 | PRoot | locally built 5.1.107.98 |
 | Ports | Cox 3773 (loopback only) |
 
@@ -70,4 +69,4 @@ The version lives in `gradle.properties` as `cocode.versionName` / `cocode.versi
 
 Released under the [MIT license](LICENSE).
 
-See [Cox settings verification](docs/testing-cox-settings.md) for Agent installation methods and validation scope.
+See [Cox settings verification](docs/testing-cox-settings.md) for the boundary between CoCode's Cox lifecycle and Cox's provider management.

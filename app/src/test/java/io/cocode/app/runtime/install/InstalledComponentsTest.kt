@@ -1,7 +1,6 @@
 package io.cocode.app.runtime.install
 
 import io.cocode.app.runtime.ServerKind
-import io.cocode.app.runtime.manifest.AgentSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,21 +81,6 @@ class InstalledComponentsTest {
 
         assertEquals(mapOf(ServerKind.T3 to "0.1.6-pw.5"), metadata().recordedServerVersions())
         assertTrue(installedServerVersions(rootfs, metadata()).isEmpty())
-    }
-
-    @Test
-    fun `an agent counts only when its package and bin link exist`() {
-        val rootfs = rootfs()
-        val codex = AgentSpec("codex", "@openai/codex", "codex", "Codex")
-
-        assertFalse(InstalledComponents.agentFilesPresent(rootfs, codex))
-        File(rootfs, "usr/local/lib/node_modules/@openai/codex").mkdirs()
-        assertFalse(InstalledComponents.agentFilesPresent(rootfs, codex))
-        File(rootfs, "usr/local/bin/codex").apply {
-            parentFile?.mkdirs()
-            writeText("")
-        }
-        assertTrue(InstalledComponents.agentFilesPresent(rootfs, codex))
     }
 
     @Test

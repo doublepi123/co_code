@@ -1,6 +1,5 @@
 package io.cocode.app.runtime.install
 
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.install.RuntimeEnvironmentInstaller.Companion.APK_PACKAGES
 import io.cocode.app.runtime.install.RuntimeEnvironmentInstaller.Companion.PTY_MODULE_GUEST
 import io.cocode.app.runtime.install.RuntimeEnvironmentInstaller.Companion.SHIM_GUEST_PATH
@@ -32,8 +31,6 @@ class RuntimeEnvironmentInstallerTest {
         assertTrue(script.contains("cd $PTY_MODULE_GUEST; npx --yes node-gyp rebuild"))
         assertTrue(script.contains("test -f build/Release/pty.node; rm -rf prebuilds"))
     }
-    private val codex = AgentSpec("codex", "@openai/codex", "codex", "Codex")
-    private val opencode = AgentSpec("opencode", "@opencode/cli", "opencode", "OpenCode")
 
     @Test
     fun `apk installs the runtime packages and native build toolchain for both npm servers`() {
@@ -44,35 +41,6 @@ class RuntimeEnvironmentInstallerTest {
         listOf("make", "g++", "linux-headers").forEach {
             assertTrue("$it missing from the native build packages", it in packages)
         }
-    }
-
-    @Test
-    fun `agents install from npm at their latest version`() {
-        val script = RuntimeEnvironmentInstaller.agentInstallScript(listOf(codex, opencode))
-
-        assertEquals("set -e; npm i -g --no-fund --no-audit @openai/codex @opencode/cli", script)
-    }
-
-    @Test
-    fun `an update pins the target agent versions`() {
-        val script =
-            RuntimeEnvironmentInstaller.agentInstallScript(
-                listOf(codex),
-                versions = mapOf("codex" to "0.167.0"),
-            )
-
-        assertEquals("set -e; npm i -g --no-fund --no-audit @openai/codex@0.167.0", script)
-    }
-
-    @Test
-    fun `a blank target falls back to latest`() {
-        val script =
-            RuntimeEnvironmentInstaller.agentInstallScript(
-                listOf(codex),
-                versions = mapOf("codex" to ""),
-            )
-
-        assertEquals("set -e; npm i -g --no-fund --no-audit @openai/codex", script)
     }
 
     @Test
@@ -90,12 +58,6 @@ class RuntimeEnvironmentInstallerTest {
     fun `t3 runs from its own directory and the shim path is unchanged`() {
         assertEquals("/usr/local/lib/node_modules/@doublepi123/cox/dist/bin.mjs", InstalledComponents.COX_CLI)
         assertEquals("/opt/cocode/android-shim.cjs", SHIM_GUEST_PATH)
-    }
-
-    @Test
-    fun `opencode owns a second bin link`() {
-        assertEquals(listOf("opencode", "opencode2"), RuntimeEnvironmentInstaller.agentBinNames(opencode))
-        assertEquals(listOf("codex"), RuntimeEnvironmentInstaller.agentBinNames(codex))
     }
 
     @Test

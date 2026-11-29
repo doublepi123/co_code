@@ -88,7 +88,7 @@ class LocalRuntimeEnvironmentActivationTest {
         assertEquals("old", l.active.resolve("marker.txt").readText())
         assertEquals(
             "1.18.3",
-            json.decodeFromString<RuntimeMetadata>(l.active.resolve("metadata.json").readText()).agents["opencode"],
+            json.decodeFromString<RuntimeMetadata>(l.active.resolve("metadata.json").readText()).t3Version,
         )
         assertFalse(l.rollback.exists())
     }
@@ -553,14 +553,13 @@ class LocalRuntimeEnvironmentActivationTest {
         assertEquals(absolute, Files.readSymbolicLink(link.toPath()))
     }
 
-    private fun metadata(version: String) =
+    private fun metadata(t3Version: String) =
         RuntimeMetadata(
             runtimeVersion = "2026.10.18.1",
             alpineVersion = "3.24.1",
             abi = "arm64-v8a",
             port = 3773,
-            t3Version = "0.1.6-pw.5",
-            agents = mapOf("opencode" to version),
+            t3Version = t3Version,
             installedAt = 123,
         )
 }

@@ -3,7 +3,6 @@ package io.cocode.app.runtime.install
 import io.cocode.app.runtime.InstallStep
 import io.cocode.app.runtime.MessageKey
 import io.cocode.app.runtime.RuntimePaths
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.manifest.RuntimeArchitecture
 import io.cocode.app.runtime.manifest.RuntimeManifest
 import io.cocode.app.runtime.manifest.T3Spec
@@ -35,7 +34,6 @@ class CoxNpmInstallTest {
             alpineVersion = "3.24.1",
             port = 3773,
             t3 = T3Spec(version = "0.1.14"),
-            agents = listOf(AgentSpec("codex", "@openai/codex", "codex", "Codex")),
             architectures = mapOf("x86_64" to RuntimeArchitecture("https://example.com/alpine.tar.gz", "a".repeat(64))),
         ),
         downloader = VerifiedRuntimeDownloader(),
@@ -48,7 +46,7 @@ class CoxNpmInstallTest {
         private val lookupError: Exception? = null,
         private val failBuild: Boolean = false,
         private val installedVersion: String? = null,
-    ) : AgentCommandRunner {
+    ) : GuestCommandRunner {
         val scripts = mutableListOf<String>()
         var lookups = 0
 

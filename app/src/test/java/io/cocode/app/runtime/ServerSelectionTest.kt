@@ -1,7 +1,6 @@
 package io.cocode.app.runtime
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -25,6 +24,5 @@ class ServerSelectionTest {
         store.save(store.load())
         assertEquals("selected=t3\nactive=t3\n", java.io.File(root, "server-selection").readText())
         assertEquals(null, ServerKind.fromId("openchamber"))
-        assertTrue(requiredAgentsForServers(setOf(ServerKind.T3), emptySet(), setOf("opencode")).isEmpty())
     }
 }

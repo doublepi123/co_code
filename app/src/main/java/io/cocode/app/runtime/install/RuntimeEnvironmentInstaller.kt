@@ -6,14 +6,12 @@ import io.cocode.app.runtime.MessageKey
 import io.cocode.app.runtime.RuntimePaths
 import io.cocode.app.runtime.ServerKind
 import io.cocode.app.runtime.UserFacingException
-import io.cocode.app.runtime.agentSelectionChange
 import io.cocode.app.runtime.fs.copyTreeNoFollow
 import io.cocode.app.runtime.fs.copyTreeStrict
 import io.cocode.app.runtime.fs.deleteTree
 import io.cocode.app.runtime.fs.deleteTreeOrThrow
 import io.cocode.app.runtime.fs.treeSize
 import io.cocode.app.runtime.fs.writeFileReplacing
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.manifest.RuntimeManifest
 import io.cocode.app.runtime.network.ResolvConf
 import io.cocode.app.runtime.network.SystemDnsProvider
@@ -32,11 +30,9 @@ import java.util.concurrent.TimeUnit
 internal const val OUTPUT_JOIN_MILLIS = 2_000L
 
 /**
- * The two guest operations agent selection needs: run an install script and capture a CLI's
- * version. [RuntimeEnvironmentInstaller.GuestRunner] is the production implementation; tests use a
- * fake to exercise [RuntimeEnvironmentInstaller.applyAgentSelection] without PRoot.
+ * The guest command runner executes Cox installation and verification commands.
  */
-internal interface AgentCommandRunner {
+internal interface GuestCommandRunner {
     fun mustSucceed(
         script: String,
         failure: MessageKey,
@@ -48,7 +44,7 @@ internal interface AgentCommandRunner {
 }
 
 /**
- * Builds the Alpine + Node + Cox + selected agent environment in staging and activates it.
+ * Builds the Alpine + Node + Cox environment in staging and activates it.
  * Each guest command's output is streamed to [InstallReporter.log] and to `logs/install.log`.
  *
  * The active environment is never touched until the staged one is complete and verified: the swap in
@@ -69,15 +65,13 @@ class RuntimeEnvironmentInstaller(
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    /** Full install: Alpine, packages, selected servers, PTY checks, effective agents, verify, activate. */
+    /** Full install: Alpine, packages, selected servers, PTY checks, verify, activate. */
     suspend fun install(
         report: InstallReporter,
         proot: EmbeddedCommandSuite.Paths,
-        agents: Set<String>,
         servers: Set<ServerKind>,
     ): InstalledRuntime =
         withContext(Dispatchers.IO) {
-            val wantedAgents = requireAgents(agents)
             val wantedServers = requireServers(servers)
             val architecture = manifest.architecture(abi)
             paths.cache.mkdirs()
@@ -124,11 +118,7 @@ class RuntimeEnvironmentInstaller(
                     versions[ServerKind.T3] = installCox(report, runner, rootfs, version = null)
                 }
 
-                report.step(InstallStep.InstallAgents, null, wantedAgents.joinToString(" "), MessageKey.ProgressInstallingAgents)
-                installAgentPackages(runner, rootfs, wantedAgents)
-                val agentVersions = verifyAgents(runner, wantedAgents, rootfs)
-
-                report.step(InstallStep.Verify, null, "node, servers, agents", MessageKey.ProgressVerifying)
+                report.step(InstallStep.Verify, null, "node, servers", MessageKey.ProgressVerifying)
                 verifyServers(runner, rootfs, versions.keys)
                 val nodeVersion = nodeVersion(runner)
 
@@ -141,7 +131,6 @@ class RuntimeEnvironmentInstaller(
                         port = manifest.port,
                         t3Version = versions[ServerKind.T3] ?: "",
                         servers = versions.mapKeys { (kind, _) -> kind.id },
-                        agents = agentVersions,
                         nodeVersion = nodeVersion,
                         installedAt = nowMillis(),
                     )
@@ -156,10 +145,10 @@ class RuntimeEnvironmentInstaller(
         }
 
     /**
-     * Updates the installed servers and effective agents of the active environment to [versions]
-     * without a new Alpine base. The environment is copied into staging (symlinks and modes kept),
-     * installed servers are updated/repaired, changed agent packages are reinstalled there, then the
-     * same verification and swap as [install] run. Any failure deletes staging; the active
+     * Updates the installed servers of the active environment to [versions] without a new Alpine
+     * base. The environment is copied into staging (symlinks and modes kept, so files Cox or an
+     * older CoCode left in the rootfs survive), installed servers are updated/repaired there, then
+     * the same verification and swap as [install] run. Any failure deletes staging; the active
      * environment is untouched.
      */
     suspend fun update(
@@ -170,7 +159,6 @@ class RuntimeEnvironmentInstaller(
         withContext(Dispatchers.IO) {
             val current =
                 checkNotNull(installedMetadataOrNull()) { "No active runtime environment to update" }
-            val selectedAgents = requireAgents(versions.agents.keys)
             val installedServers = installedServerVersions(paths.rootfs, current)
             paths.cache.mkdirs()
             paths.logs.mkdirs()
@@ -229,24 +217,11 @@ class RuntimeEnvironmentInstaller(
                         }
                 }
 
-                report.step(InstallStep.InstallAgents, null, null, MessageKey.ProgressInstallingAgents)
-                val metadataAfterAgents =
-                    applyAgentSelection(
-                        report = report,
-                        environment = staging,
-                        rootfs = rootfs,
-                        current = current,
-                        wanted = selectedAgents,
-                        runner = runner,
-                        targetVersions = versions.agents,
-                        expectedServers = serverVersions,
-                    )
-
-                report.step(InstallStep.Verify, null, "node, servers, agents", MessageKey.ProgressVerifying)
+                report.step(InstallStep.Verify, null, "node, servers", MessageKey.ProgressVerifying)
                 verifyServers(runner, rootfs, serverVersions.keys)
                 val nodeVersion = nodeVersion(runner)
                 val metadata =
-                    metadataAfterAgents.copy(
+                    current.copy(
                         schemaVersion = 2,
                         port = manifest.port,
                         t3Version = serverVersions[ServerKind.T3] ?: "",
@@ -263,57 +238,15 @@ class RuntimeEnvironmentInstaller(
             }
         }
 
-    /** Applies an effective agent selection through a staging copy and an atomic swap. */
-    suspend fun applyAgents(
-        report: InstallReporter,
-        proot: EmbeddedCommandSuite.Paths,
-        selected: Set<String>,
-    ): InstalledRuntime =
-        withContext(Dispatchers.IO) {
-            val current = checkNotNull(installedMetadataOrNull()) { "No active runtime environment" }
-            val wanted = requireAgents(selected)
-            // Capture survivors before any package work; never learn the expected set from the
-            // filesystem after npm may have pruned something.
-            val expectedServers = installedServerVersions(paths.rootfs, current)
-            val staging = copyActiveToStaging(report)
-            try {
-                val rootfs = File(staging, "rootfs")
-                check(rootfs.isDirectory) { "Copied environment has no rootfs" }
-                writeShim(rootfs)
-                ResolvConf.write(rootfs, dnsProvider.dnsServers())
-                val runner = runnerFor(proot, rootfs, report, installHome(staging))
-                val metadata =
-                    applyAgentSelection(
-                        report = report,
-                        environment = staging,
-                        rootfs = rootfs,
-                        current = current,
-                        wanted = wanted,
-                        runner = runner,
-                        expectedServers = expectedServers,
-                    )
-                report.step(InstallStep.Verify, null, "servers, agents", MessageKey.ProgressVerifying)
-                verifyServers(runner, rootfs, expectedServers.keys)
-                writeMetadata(staging, metadata)
-                activate(report, staging)
-                InstalledRuntime(metadata, paths.rootfs)
-            } catch (error: Throwable) {
-                deleteTree(staging)
-                throw error
-            }
-        }
-
     /** Applies a server selection through a staging copy and an atomic swap. */
     suspend fun applyServers(
         report: InstallReporter,
         proot: EmbeddedCommandSuite.Paths,
         selected: Set<ServerKind>,
-        agents: Set<String>,
     ): InstalledRuntime =
         withContext(Dispatchers.IO) {
             val current = checkNotNull(installedMetadataOrNull()) { "No active runtime environment" }
             val wantedServers = requireServers(selected)
-            val wantedAgents = requireAgents(agents)
             val staging = copyActiveToStaging(report)
             try {
                 val rootfs = File(staging, "rootfs")
@@ -338,22 +271,11 @@ class RuntimeEnvironmentInstaller(
                 }
                 for (kind in currentServers.keys - wantedServers) removeServerAssets(rootfs, kind)
 
-                report.step(InstallStep.InstallAgents, null, null, MessageKey.ProgressInstallingAgents)
-                val metadataAfterAgents =
-                    applyAgentSelection(
-                        report = report,
-                        environment = staging,
-                        rootfs = rootfs,
-                        current = current,
-                        wanted = wantedAgents,
-                        runner = runner,
-                        expectedServers = versions,
-                    )
-                report.step(InstallStep.Verify, null, "servers, agents", MessageKey.ProgressVerifying)
+                report.step(InstallStep.Verify, null, "servers", MessageKey.ProgressVerifying)
                 verifyServers(runner, rootfs, versions.keys)
                 val nodeVersion = nodeVersion(runner)
                 val metadata =
-                    metadataAfterAgents.copy(
+                    current.copy(
                         schemaVersion = 2,
                         port = manifest.port,
                         t3Version = versions[ServerKind.T3] ?: "",
@@ -393,85 +315,11 @@ class RuntimeEnvironmentInstaller(
         return paths.staging
     }
 
-    /**
-     * The agent-only selection diff against [current], run through [runner]. It touches only agent
-     * packages and the `agents` map of the metadata; every other metadata field is copied unchanged,
-     * so a future server choice cannot be confused with an agent choice. Public [applyAgents]
-     * supplies the real guest runner; tests supply a fake one to prove the package-removal contract.
-     */
-    internal fun applyAgentSelection(
-        report: InstallReporter,
-        environment: File,
-        rootfs: File,
-        current: RuntimeMetadata,
-        wanted: Set<String>,
-        runner: AgentCommandRunner,
-        targetVersions: Map<String, String> = current.agents,
-        expectedServers: Map<ServerKind, String> = installedServerVersions(rootfs, current),
-        prepare: () -> Unit = {},
-    ): RuntimeMetadata {
-        val resolvedTargets = AgentPackages.resolveInstallVersions(rootfs, wanted.map(::spec), targetVersions)
-        val removals = agentSelectionChange(wanted, current.agents.keys).removals
-        val install =
-            wanted.filter { id ->
-                current.agents[id] == null || current.agents[id] != resolvedTargets[id]
-            }.toSet()
-        prepare()
-
-        // A changed or newly added package is removed host-side before npm runs: npm's in-place
-        // upgrade over PRoot's faked hard links can leave a dangling .l2s chain. Agents that stay
-        // selected at the same version are never touched.
-        removeAgentPackages(rootfs, (install + removals).sorted().mapNotNull(manifest::agent))
-        report.step(InstallStep.InstallAgents, null, null, MessageKey.ProgressInstallingAgents)
-        installAgentPackages(runner, rootfs, install, resolvedTargets)
-
-        // Defensive check: an agent that stays selected is not ours to lose. If its package or bin
-        // link is missing after the package work above (for any reason, e.g. an interrupted
-        // operation), restore it at its recorded version before verifying.
-        val lost =
-            current.agents.keys
-                .filter { it in wanted }
-                .sorted()
-                .filter { id -> manifest.agent(id)?.let { !InstalledComponents.agentFilesPresent(rootfs, it) } == true }
-        if (lost.isNotEmpty()) {
-            report.log("Agent packages are missing after install; restoring ${lost.joinToString(" ")}")
-            removeAgentPackages(rootfs, lost.mapNotNull(manifest::agent))
-            installAgentPackages(runner, rootfs, lost.toSet(), current.agents)
-        }
-
-        report.step(InstallStep.Verify, null, null, MessageKey.ProgressVerifying)
-        val versions = verifyAgents(runner, wanted, rootfs)
-
-        // The expected server set is captured before any package work. Never narrow metadata to
-        // whatever happens to survive an npm run: a missing expected server fails the whole staging
-        // transaction, so the active environment and its record stay untouched.
-        val lostServers =
-            expectedServers.keys
-                .sorted()
-                .filter { kind -> !InstalledComponents.serverAssetsPresent(rootfs, kind) }
-        if (lostServers.isNotEmpty()) {
-            throw UserFacingException(
-                MessageKey.ServerInstallFailed,
-                "Server assets disappeared during the operation: ${lostServers.joinToString(" ")}",
-            )
-        }
-        val servers = expectedServers.mapKeys { (kind, _) -> kind.id }
-        val metadata =
-            current.copy(
-                schemaVersion = 2,
-                servers = servers,
-                t3Version = servers[ServerKind.T3.id] ?: "",
-                agents = versions,
-            )
-        writeMetadata(environment, metadata)
-        return metadata
-    }
-
     // --- Steps -----------------------------------------------------------------------------------
 
     internal fun installCox(
         report: InstallReporter,
-        runner: AgentCommandRunner,
+        runner: GuestCommandRunner,
         rootfs: File,
         version: String?,
     ): String {
@@ -528,7 +376,7 @@ class RuntimeEnvironmentInstaller(
     /** Adds the native build toolchain for the npm servers; idempotent. */
     private fun ensureBuildTools(
         report: InstallReporter,
-        runner: AgentCommandRunner,
+        runner: GuestCommandRunner,
     ) {
         report.step(InstallStep.InstallPackages, null, "apk add make g++ ...", MessageKey.ProgressInstallingPackages)
         runner.mustSucceed(
@@ -582,77 +430,8 @@ class RuntimeEnvironmentInstaller(
         return selected
     }
 
-    private fun installAgentPackages(
-        runner: AgentCommandRunner,
-        rootfs: File,
-        ids: Set<String>,
-        versions: Map<String, String> = emptyMap(),
-    ) {
-        if (ids.isEmpty()) return
-        val specs = ids.map(::spec).filter { it.installation != AgentSpec.INSTALLATION_BUNDLED }
-        if (specs.isEmpty()) return
-        val resolved = AgentPackages.resolveInstallVersions(rootfs, specs, versions)
-        val npmSpecs = specs.filter { it.installation == AgentSpec.INSTALLATION_NPM }
-        if (npmSpecs.isNotEmpty()) {
-            runner.mustSucceed(
-                agentInstallScript(npmSpecs, resolved),
-                MessageKey.AgentInstallFailed,
-                "Unable to install the selected agent CLIs from npm.",
-                timeoutMinutes = NPM_TIMEOUT_MINUTES,
-            )
-        }
-        for (releaseSpec in specs.filter { it.installation == AgentSpec.INSTALLATION_GITHUB_RELEASE }) {
-            runner.mustSucceed(
-                AgentPackages.githubReleaseInstallScript(releaseSpec, abi, resolved[releaseSpec.id]),
-                MessageKey.AgentInstallFailed,
-                "Unable to install ${releaseSpec.displayName}.",
-                timeoutMinutes = NPM_TIMEOUT_MINUTES,
-            )
-        }
-    }
-
-    private fun verifyAgents(
-        runner: AgentCommandRunner,
-        ids: Set<String>,
-        rootfs: File,
-    ): Map<String, String> =
-        ids.associate { id ->
-            val spec = spec(id)
-            if (spec.installation == "bundled") {
-                require(InstalledComponents.agentFilesPresent(rootfs, spec)) { "${spec.displayName} is missing from Cox" }
-                return@associate id to BUNDLED_AGENT_VERSION
-            }
-            // e.g. `codex-cli 0.166.0`, `opencode v2.2.5`; parse the number, never the raw line.
-            val output = runner.output("${spec.bin} --version")
-            val version = extractVersion(output)
-            require(version.isNotBlank()) { "${spec.displayName} did not report a version" }
-            id to version.removePrefix("v")
-        }
-
     private fun nodeVersion(runner: GuestRunner): String =
         extractVersion(runner.output("node --version")).removePrefix("v")
-
-    private fun spec(id: String): AgentSpec =
-        requireNotNull(manifest.agent(id)) { "Unknown agent: $id" }
-
-    private fun requireAgents(selected: Set<String>): Set<String> {
-        if (selected.isEmpty()) throw UserFacingException(MessageKey.AgentsRequired, "Select at least one agent")
-        selected.forEach(::spec)
-        return selected
-    }
-
-    /**
-     * Removes agent package trees and their bin links host-side, without following links.
-     *
-     * Why: `npm i -g` over an existing global install replaces files that PRoot's `--link2symlink`
-     * has faked as hard links (`.l2s.*` chains). npm's unlink and rename of those leaves a dangling
-     * chain: the binary reports "Operation not permitted" or "not found". A clean install does not hit
-     * this. Missing entries are fine. Only the given rootfs is touched.
-     */
-    private fun removeAgentPackages(
-        rootfs: File,
-        specs: List<AgentSpec>,
-    ) = Companion.removeAgentPackages(rootfs, specs)
 
     private fun installedMetadataOrNull(): RuntimeMetadata? {
         val file = paths.metadataFile
@@ -741,7 +520,7 @@ class RuntimeEnvironmentInstaller(
         private val report: InstallReporter,
         private val procRoot: File = File("/proc"),
         private val killPid: (Long) -> Unit = { pid -> android.os.Process.killProcess(pid.toInt()) },
-    ) : AgentCommandRunner {
+    ) : GuestCommandRunner {
         /**
          * Returns the exit code. When [timeoutMinutes] passes, or the calling thread is interrupted,
          * the whole PRoot tree is killed and the call throws only after the process has exited.
@@ -886,7 +665,7 @@ class RuntimeEnvironmentInstaller(
             ).forEach { deleteTreeOrThrow(File(rootfs, it)) }
         }
 
-        internal fun verifyCoxNativeModules(runner: AgentCommandRunner, rootfs: File) {
+        internal fun verifyCoxNativeModules(runner: GuestCommandRunner, rootfs: File) {
             if (!InstalledComponents.isCoxNpmInstall(rootfs)) return
             runner.mustSucceed(
                 "set -e; node -e \"const load = require('node:module').createRequire('${InstalledComponents.COX_MODULE}/package.json'); " +
@@ -918,7 +697,7 @@ class RuntimeEnvironmentInstaller(
             ).joinToString(" ")
 
         internal fun verifyCursorSdkRuntime(
-            runner: AgentCommandRunner,
+            runner: GuestCommandRunner,
             rootfs: File,
         ) {
             val module = InstalledComponents.coxModuleGuest(rootfs)
@@ -967,9 +746,7 @@ class RuntimeEnvironmentInstaller(
         const val PTY_SMOKE_TIMEOUT_MINUTES = 2L
         const val VERIFY_TIMEOUT_MINUTES = 2L
 
-        const val BUNDLED_AGENT_VERSION = AgentPackages.BUNDLED_AGENT_VERSION
-
-        /** Free space an update needs beyond the copy: extracted bundles and agent packages grow the tree. */
+        /** Free space an update needs beyond the copy: package extraction and native builds grow the tree. */
         const val UPDATE_FREE_SPACE_MARGIN_BYTES = 512L * 1024 * 1024
 
         internal val CURSOR_SDK_SMOKE_SCRIPT =
@@ -1023,23 +800,22 @@ class RuntimeEnvironmentInstaller(
             });
             """.trimIndent() + "\n"
 
-        fun extractVersion(output: String): String = AgentPackages.extractVersion(output)
+        fun extractVersion(output: String): String =
+            VERSION.find(output)?.value ?: output.trim().removePrefix("v")
 
         fun compareVersions(
             left: String,
             right: String,
-        ): Int = AgentPackages.compareVersions(left, right)
+        ): Int {
+            val a = extractVersion(left).split('.').map { it.toIntOrNull() ?: 0 }
+            val b = extractVersion(right).split('.').map { it.toIntOrNull() ?: 0 }
+            for (index in 0 until maxOf(a.size, b.size)) {
+                val diff = a.getOrElse(index) { 0 }.compareTo(b.getOrElse(index) { 0 })
+                if (diff != 0) return diff
+            }
+            return 0
+        }
 
-        fun agentInstallScript(
-            specs: List<AgentSpec>,
-            versions: Map<String, String> = emptyMap(),
-        ): String = AgentPackages.npmInstallScript(specs, versions)
-
-        fun agentBinNames(spec: AgentSpec): List<String> = AgentPackages.agentBinNames(spec)
-
-        internal fun removeAgentPackages(
-            rootfs: File,
-            specs: List<AgentSpec>,
-        ) = AgentPackages.removePackages(rootfs, specs)
+        private val VERSION = Regex("""\d+(?:\.\d+)+""")
     }
 }

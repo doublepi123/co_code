@@ -2,15 +2,15 @@
 
 ## Project Responsibility
 
-CoCode is an Android app (`io.cocode.app`, Kotlin + Jetpack Compose, minSdk 26, target 35) dedicated to Cox. It installs Cox and selected agents in one Alpine Linux environment under PRoot, runs Cox through a foreground service, and opens local or compatible remote Cox pages in isolated AndroidX WebKit profiles. Native code does not implement Codex login or observe its authentication state. Home shortcuts open Cox's model center and provider settings in the authenticated local WebView, starting Cox when necessary.
+CoCode runs Cox locally on Android and installs/updates Cox plus the Alpine environment Cox needs. Coding agents are installed, updated, removed and signed in through Cox provider settings. Home shortcuts open Cox's model center and provider settings in the authenticated local WebView, starting Cox when necessary.
 
 Key constraints:
 - On-device mode runs on arm64-v8a and x86_64 (PRoot 5.1.107.98 rewrites the guest's raw `fork` to `clone`, which Android's x86_64 app seccomp policy allows). Other ABIs can only use remote servers. The x86_64 gate is the emulator probe in `docs/testing-x86-runtime.md`; it is not yet verified on a physical x86_64 device.
-- The on-device server is Cox, a local-only fork of T3 Code, installed from npm `@doublepi123/cox`. Setup resolves the latest dist-tag and pins that install; the manifest supplies a fallback if lookup fails. Updates use npm stable versions without downgrading Cox. Existing Cox bundles can migrate even at the same version; legacy T3 Code bundles are replaced without comparing versions across products. Selectable agent CLIs cover OMO Native (`omo-ai`, version-coupled to the installed Cox server's `OMO_VERSION`), Oh My Pi (`can1357/oh-my-pi` SHA-256-verified standalone musl release binary), and npm CLIs (`codex`, `claude`, `opencode`, `grok`, `pi`); Cursor is verified as Cox's bundled SDK, and at least one must be selected.
+- The on-device server is Cox, a local-only fork of T3 Code, installed from npm `@doublepi123/cox`. Setup resolves the latest dist-tag and pins that install; the manifest supplies a fallback if lookup fails. Updates use npm stable versions without downgrading Cox. Existing Cox bundles can migrate even at the same version; legacy T3 Code bundles are replaced without comparing versions across products. CoCode does not select, install, update or remove coding agents; Cox provider settings own those operations.
 - Optional shared storage `/sdcard/CoCode`: `projects/` → `~/projects`, `opencode/` → `~/.config/opencode`, Codex config → `~/.codex-shared` (linked from private `~/.codex`), `claude/` → `~/.claude`. Claude credentials/history require explicit sharing consent; Codex authentication, locks and sessions remain private. Cox data, OpenCode service secrets/plugin modules, `~/.local/share/opencode`, `~/.claude.json` and `~/projects-private` remain private. Disabling sharing reveals older private copies; no automatic copy-back.
 - Cox is the only server. Every environment package mutation stages, verifies all surviving components and activates by atomic swap. Metadata schema 2 retains the historical `t3` identity. Retired-only environments become eligible for Cox setup without deleting home/workspace; staged migration removes retired server program assets.
 - Guest home `~` = `/root` (bind of `<runtime>/home`), working directory `/root`, Cox data `~/.cox` (legacy T3 bundles retain `~/.t3` until migration). Cox listens on loopback port 3773 and uses target `local-t3`; the original `local` id migrates to it.
-- Agent installation covers OMO Native (`omo-ai`, coupled to Cox's supported `OMO_VERSION`), Oh My Pi (SHA-256-verified `omp-linux-musl-*` GitHub release), Codex, Claude Code, OpenCode, Grok and Pi. Cursor uses the SDK bundled with Cox. Other installation/authentication flows belong to Cox provider settings: Antigravity and ACP registry have managed installers; Fx/Muse require upstream/manual executables. Android compatibility must be verified on devices; a manifest entry is not certification.
+- Older installations may contain agent files installed by CoCode. Detection and staged updates leave those rootfs files in place; Cox provider settings can continue to use and manage them.
 - All embedded pages require `WebViewFeature.MULTI_PROFILE`: unsupported or failed binding blocks page loading before authentication. Home and the local runtime remain available; remote addresses can be opened explicitly in a browser without adding credentials.
 - Profiles are keyed by target ID and canonical origin. Old default-profile data is neither cleared nor migrated; isolation between target profiles does not change browser Cookie rules for subresources inside one profile.
 - Native HTTP downloads use controlled redirects and the app process; they do not resume after process death.
@@ -26,7 +26,7 @@ Key constraints:
 | `app/src/main/java/io/cocode/app/MainActivity.kt` | Single launcher activity (singleTop): hosts Compose `CoCodeApp` and owns the optional foreground local-runtime screen hold |
 | `app/src/main/java/io/cocode/app/service/RuntimeService.kt` | `specialUse` foreground service that runs runtime operations and keeps the server alive |
 | `app/src/main/AndroidManifest.xml` | Components, permissions (FGS, notifications, all-files access, microphone), locale config |
-| `app/src/main/assets/runtime-manifest.json` | Pinned runtime: Alpine rootfs per ABI (URL + SHA-256), Cox repository/fallback version/asset pattern/arch map, agent CLI list, port 3773 |
+| `app/src/main/assets/runtime-manifest.json` | Pinned runtime: Alpine rootfs per ABI (URL + SHA-256), Cox fallback version/package and port 3773 |
 | `app/build.gradle.kts` | App build; offline Exec task `buildCoCodeRuntimeNative` compiles PRoot JNI libs from prepared sources (NDK 29.0.14206865); Sync task `syncNativeLicenseAssets` packages `third_party/native-runtime/` as `assets/licenses/native/` in every variant; env-driven release signing (`COCODE_*`); debug-only `cocode.testApplicationId` override |
 | `gradle.properties` | Canonical release version as literal `cocode.versionName` / `cocode.versionCode` (currently 0.4.0 / 400); the release workflow checks them against the tag |
 | `build.gradle.kts`, `settings.gradle.kts` | AGP 8.5.2, Kotlin 2.0.21; single `:app` module |
@@ -42,12 +42,12 @@ MainActivity ──► ui/ (Compose: home, web WebView, launch flow)
                    │  RemoteServerStore, WebSessionAuthenticator, WebSessionCookies)
                    ▼
 service/RuntimeService (FGS) ──► runtime/LocalRuntimeController (state machine, watchdog, update check)
-                                   ├─ runtime/install   (Alpine → apk → npm Cox + musl PTY build → agents → verify → atomic swap)
+                                   ├─ runtime/install (Alpine → apk prerequisites → npm Cox + musl PTY build → verify → atomic swap)
                                    ├─ runtime/process   (PRoot argv/env, T3 Code server, readiness, process ownership)
                                    ├─ runtime/storage   (bind decisions, shared folder prep, git config for FUSE)
                                    ├─ runtime/network   (live system DNS → atomic resolv.conf)
                                    ├─ runtime/fs        (no-follow delete/size/copy)
-                                   └─ runtime/manifest  (pinned versions, agent list, T3 asset mapping)
+                                   └─ runtime/manifest (rootfs pins, Cox release and port)
 ui/web ──► data/WebSessionProfiles ──► bound WebSessionCookies ──► Cox login and WebView
 HTTP downloads ──► data/HttpDownloadStarter ──► MediaStore or app-external Downloads
 ```
@@ -61,8 +61,8 @@ have no native notification bridge; agent notifications are not implemented yet.
 | Directory | Responsibility Summary | Detailed Map |
 |---|---|---|
 | `app/src/main/java/io/cocode/app/` | Package root: Application (Koin + notification observer) and the single launcher activity | [View Map](app/src/main/java/io/cocode/app/codemap.md) |
-| `…/app/runtime/` | Lifecycle of the on-device runtime (install, start, stop, repair, restart, uninstall, agent selection, crash recovery) and the contract types the UI and service depend on | [View Map](app/src/main/java/io/cocode/app/runtime/codemap.md) |
-| `…/app/runtime/install/` | Builds Alpine + Node + Cox (or a still-installed legacy T3 bundle) + agent CLIs in staging, verifies it, activates it by atomic directory swap; verified downloads; interrupted-swap recovery | [View Map](app/src/main/java/io/cocode/app/runtime/install/codemap.md) |
+| `…/app/runtime/` | Lifecycle of the on-device Cox runtime (install, start, stop, repair, restart, uninstall, crash recovery) and the contract types the UI and service depend on | [View Map](app/src/main/java/io/cocode/app/runtime/codemap.md) |
+| `…/app/runtime/install/` | Builds Alpine + Node + Cox in staging, verifies Cox and its prerequisites, activates it by atomic directory swap; verified downloads; interrupted-swap recovery | [View Map](app/src/main/java/io/cocode/app/runtime/install/codemap.md) |
 | `…/app/runtime/process/` | Runs, probes and stops the Cox server (or a legacy T3 bundle) inside PRoot: command lines, guest env, `.t3`→`.cox` data move, readiness and process identity | [View Map](app/src/main/java/io/cocode/app/runtime/process/codemap.md) |
 | `…/app/runtime/storage/` | Optional shared storage `/sdcard/CoCode`: three CLI directory mappings, migration, explicit public credential exposure, git config for FUSE repos | [View Map](app/src/main/java/io/cocode/app/runtime/storage/codemap.md) |
 | `…/app/runtime/fs/` | Tree operations that never follow symbolic links (delete, size, copy, replace) | [View Map](app/src/main/java/io/cocode/app/runtime/fs/codemap.md) |
@@ -74,7 +74,7 @@ have no native notification bridge; agent notifications are not implemented yet.
 | `…/app/di/` | Koin composition root (`appModule`) | [View Map](app/src/main/java/io/cocode/app/di/codemap.md) |
 | `…/app/i18n/` | Maps runtime message keys and install steps to string resources (English / Simplified Chinese) | [View Map](app/src/main/java/io/cocode/app/i18n/codemap.md) |
 | `…/app/ui/` | Compose root: navigation (home, web), launch decision and cover, system bars, permission requests | [View Map](app/src/main/java/io/cocode/app/ui/codemap.md) |
-| `…/app/ui/home/` | Control-room home: local runtime card with agent selection, shared-storage card, remote servers | [View Map](app/src/main/java/io/cocode/app/ui/home/codemap.md) |
+| `…/app/ui/home/` | Control-room home: Cox runtime card, shared-storage card, remote servers | [View Map](app/src/main/java/io/cocode/app/ui/home/codemap.md) |
 | `…/app/ui/web/` | Profile-bound WebView pool, session/page loading, navigation and JS bridge, HTTP download handoff, page remembering and isolation/error overlays | [View Map](app/src/main/java/io/cocode/app/ui/web/codemap.md) |
 | `…/app/ui/components/` | Stateless shared Compose widgets | [View Map](app/src/main/java/io/cocode/app/ui/components/codemap.md) |
 | `…/app/ui/theme/` | Material 3 color schemes, typography, shapes, extended `ChamberColors` | [View Map](app/src/main/java/io/cocode/app/ui/theme/codemap.md) |

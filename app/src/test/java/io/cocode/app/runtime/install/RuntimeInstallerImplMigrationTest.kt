@@ -2,12 +2,12 @@ package io.cocode.app.runtime.install
 
 import io.cocode.app.runtime.RuntimePaths
 import io.cocode.app.runtime.ServerKind
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.manifest.RuntimeArchitecture
 import io.cocode.app.runtime.manifest.RuntimeManifest
 import io.cocode.app.runtime.manifest.T3Spec
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -29,7 +29,6 @@ class RuntimeInstallerImplMigrationTest {
                 T3Spec(
                     version = "0.1.14",
                 ),
-            agents = listOf(AgentSpec("opencode", "@opencode/cli", "opencode", "OpenCode")),
             architectures =
                 mapOf(
                     "arm64-v8a" to
@@ -71,7 +70,7 @@ class RuntimeInstallerImplMigrationTest {
         paths.metadataFile.writeText(
             """
             {"runtimeVersion":"r","alpineVersion":"3.24.1","abi":"arm64-v8a","port":3773,
-             "t3Version":"0.1.6-pw.5","agents":{},"installedAt":1}
+             "t3Version":"0.1.6-pw.5","agents":{"opencode":"2.2.5"},"installedAt":1}
             """.trimIndent(),
         )
     }
@@ -88,9 +87,32 @@ class RuntimeInstallerImplMigrationTest {
         val persisted = Json.decodeFromString(RuntimeMetadata.serializer(), paths.metadataFile.readText())
         assertEquals(2, persisted.schemaVersion)
         assertEquals(mapOf("t3" to "0.1.6-pw.5"), persisted.servers)
+        assertFalse("the retired agents map is not written back", paths.metadataFile.readText().contains("\"agents\""))
 
         val second = installer(paths).installedRuntime()
         assertEquals(first?.metadata, second?.metadata)
+    }
+
+    /**
+     * A build that still installed coding agents wrote a populated `agents` map into schema-2
+     * metadata. That record must keep decoding as an installed runtime: a user upgrading must not
+     * be told their environment is gone. The unknown key is ignored on read.
+     */
+    @Test
+    fun `metadata from a build that still recorded agents is read with Cox and its servers intact`() {
+        val (paths, rootfs) = environment()
+        t3Assets(rootfs)
+        paths.metadataFile.writeText(
+            """{"schemaVersion":2,"runtimeVersion":"r","alpineVersion":"3.24.1","abi":"arm64-v8a","port":3773,"t3Version":"0.1.14","servers":{"t3":"0.1.14"},"agents":{"opencode":"2.2.5","omo":"5.1.69"},"nodeVersion":"v22.11.0","installedAt":1}""",
+        )
+
+        val runtime = installer(paths).installedRuntime()
+
+        assertNotNull("an older record must still count as installed", runtime)
+        assertEquals(mapOf(ServerKind.T3 to "0.1.14"), runtime?.metadata?.recordedServerVersions())
+        assertEquals("0.1.14", runtime?.metadata?.t3Version)
+        assertEquals("v22.11.0", runtime?.metadata?.nodeVersion)
+        assertEquals(runtime?.metadata, installer(paths).installedRuntime()?.metadata)
     }
 
     @Test

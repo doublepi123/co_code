@@ -18,8 +18,6 @@ object UserMessages {
             MessageKey.MirrorsUnreachable -> R.string.msg_mirrors_unreachable
             MessageKey.PackagesFailed -> R.string.msg_packages_failed
             MessageKey.ServerInstallFailed -> R.string.msg_server_install_failed
-            MessageKey.AgentInstallFailed -> R.string.msg_agent_install_failed
-            MessageKey.AgentsRequired -> R.string.msg_agents_required
             MessageKey.PtySmokeFailed -> R.string.msg_pty_smoke_failed
             MessageKey.PortInUse -> R.string.msg_port_in_use
             MessageKey.ServerExitedDuringStart -> R.string.msg_server_exited_during_start
@@ -33,7 +31,6 @@ object UserMessages {
             MessageKey.ProgressUnpacking -> R.string.msg_progress_unpacking
             MessageKey.ProgressInstallingPackages -> R.string.msg_progress_installing_packages
             MessageKey.ProgressInstallingServer -> R.string.msg_progress_installing_server
-            MessageKey.ProgressInstallingAgents -> R.string.msg_progress_installing_agents
             MessageKey.ProgressVerifying -> R.string.msg_progress_verifying
             MessageKey.ProgressActivating -> R.string.msg_progress_activating
             MessageKey.ProgressDone -> R.string.msg_progress_done
@@ -61,7 +58,6 @@ object UserMessages {
             InstallStep.InstallPackages -> R.string.step_install_packages
             InstallStep.CopyEnvironment -> R.string.step_copy_environment
             InstallStep.InstallServer -> R.string.step_install_server
-            InstallStep.InstallAgents -> R.string.step_install_agents
             InstallStep.Verify -> R.string.step_verify
         }
 }

@@ -19,19 +19,16 @@ data class RuntimeMetadata(
     val t3Version: String,
     /** Installed server versions, keyed by [ServerKind.id]. Empty means legacy T3-only metadata. */
     val servers: Map<String, String> = emptyMap(),
-    /** Installed agent versions, keyed by agent id. Includes required dependencies. */
-    val agents: Map<String, String> = emptyMap(),
     val nodeVersion: String? = null,
     val installedAt: Long,
 )
 
 /**
- * Versions the update check compares: the installed servers plus one version per effective agent.
- * [t3] is kept for existing code; [servers] carries every installed kind.
+ * Versions the update check compares: the installed servers. [t3] is kept for existing code;
+ * [servers] carries every installed kind.
  */
 data class PackageVersions(
     val t3: String,
-    val agents: Map<String, String> = emptyMap(),
     val servers: Map<ServerKind, String> = emptyMap(),
 )
 
@@ -76,13 +73,11 @@ interface RuntimeInstaller {
 
     /**
      * Builds a fresh environment in staging, verifies it, then atomically activates it. The active
-     * environment is untouched until that swap, so a failed install or repair keeps the old one.
-     * [agents] is the effective agent set (user selection plus required dependencies) and must not
-     * be empty; [servers] is the selected server set and must not be empty. Throws on failure.
+     * environment is untouched until that swap; [servers] is the selected server set and must not
+     * be empty. Agent files already present in old rootfs copies are preserved by staging copies.
      */
     suspend fun install(
         report: InstallReporter,
-        agents: Set<String>,
         servers: Set<ServerKind>,
     ): InstalledRuntime
 
@@ -98,22 +93,10 @@ interface RuntimeInstaller {
         versions: PackageVersions,
     ): InstalledRuntime
 
-    /**
-     * Applies an effective agent selection to the active environment through a staging copy and an
-     * atomic swap (the server must be stopped). Only added agents are installed; agents that stay
-     * selected are left untouched. Every effective agent is verified before the swap, then agents
-     * no longer needed are removed. Throws on failure, leaving the active environment untouched.
-     */
-    suspend fun applyAgents(
-        report: InstallReporter,
-        selected: Set<String>,
-    ): InstalledRuntime
-
-    /** Applies the compatibility server/agent selection using a verified atomic staging swap. */
+    /** Applies the compatibility server selection using a verified atomic staging swap. */
     suspend fun applyServers(
         report: InstallReporter,
         selected: Set<ServerKind>,
-        agents: Set<String>,
     ): InstalledRuntime
 
     /**

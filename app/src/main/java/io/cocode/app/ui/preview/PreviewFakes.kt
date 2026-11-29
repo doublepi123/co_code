@@ -1,6 +1,5 @@
 package io.cocode.app.ui.preview
 
-import io.cocode.app.runtime.AgentsState
 import io.cocode.app.runtime.InstallStep
 import io.cocode.app.runtime.LocalRuntimeController
 import io.cocode.app.runtime.RemoteServerStore
@@ -45,13 +44,6 @@ internal class FakeRuntimeController(
 
     private val mutableUpdates = MutableStateFlow(updates)
     override val updates: StateFlow<RuntimeUpdateState> = mutableUpdates.asStateFlow()
-
-    private val mutableAgents = MutableStateFlow(PreviewData.agents)
-    override val agents: StateFlow<AgentsState> = mutableAgents.asStateFlow()
-
-    override fun setAgents(selected: Set<String>) {
-        mutableAgents.value = mutableAgents.value.copy(selected = selected)
-    }
 
     private val mutableServers = MutableStateFlow(servers)
     override val servers: StateFlow<ServersState> = mutableServers.asStateFlow()
@@ -105,7 +97,6 @@ internal class FakeRuntimeController(
             RuntimeOperation.Uninstall -> uninstall()
             RuntimeOperation.Restart -> restart()
             RuntimeOperation.Update -> update()
-            RuntimeOperation.ApplyAgents -> setAgents(agents.value.selected)
             RuntimeOperation.ApplyServers, RuntimeOperation.SelectServer -> Unit
         }
     }
@@ -174,7 +165,6 @@ internal object PreviewData {
             abi = "arm64-v8a",
             alpineVersion = "3.24.1",
             t3Version = "0.1.6-pw.5",
-            agents = mapOf("opencode" to "2.2.5"),
             nodeVersion = "24.14.0",
             diskUsageBytes = 1_262_485_504L,
             freeSpaceBytes = 38_654_705_664L,
@@ -186,18 +176,6 @@ internal object PreviewData {
             selected = setOf(ServerKind.T3),
             installed = mapOf(ServerKind.T3 to "0.1.6-pw.5"),
             active = ServerKind.T3,
-        )
-
-    val agents =
-        AgentsState(
-            available =
-                listOf(
-                    io.cocode.app.runtime.manifest.AgentSpec("codex", "@openai/codex", "codex", "Codex"),
-                    io.cocode.app.runtime.manifest.AgentSpec("claude", "@anthropic-ai/claude-code", "claude", "Claude Code"),
-                    io.cocode.app.runtime.manifest.AgentSpec("opencode", "@opencode/cli", "opencode", "OpenCode"),
-                ),
-            selected = setOf("opencode"),
-            installed = mapOf("opencode" to "2.2.5"),
         )
 
     val running =

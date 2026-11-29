@@ -6,7 +6,6 @@ import io.cocode.app.runtime.install.PackageVersionSource
 import io.cocode.app.runtime.install.PackageVersions
 import io.cocode.app.runtime.install.RuntimeInstaller
 import io.cocode.app.runtime.install.RuntimeMetadata
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.process.HealthProbe
 import io.cocode.app.runtime.process.HealthReport
 import io.cocode.app.runtime.process.RuntimeServer
@@ -29,22 +28,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-private val agents =
-    listOf(
-        AgentSpec(
-            id = "omo",
-            npmPackage = "omo-ai",
-            bin = "omo",
-            displayName = "OMO Native",
-            versionPolicy = "cox",
-            fallbackVersion = "5.1.69",
-        ),
-        AgentSpec("codex", "@openai/codex", "codex", "Codex"),
-        AgentSpec("claude", "@anthropic-ai/claude-code", "claude", "Claude Code"),
-        AgentSpec("opencode", "@opencode/cli", "opencode", "OpenCode"),
-    )
-
-private val pins = PackageVersions(t3 = "0.1.6-pw.5", agents = mapOf("opencode" to "2.2.5"))
+private val pins = PackageVersions(t3 = "0.1.6-pw.5")
 
 private fun runtimeWith(
     root: File,
@@ -71,7 +55,6 @@ private fun runtimeWith(
                 port = 3773,
                 t3Version = servers[ServerKind.T3] ?: versions.t3,
                 servers = servers.mapKeys { (kind, _) -> kind.id },
-                agents = versions.agents,
                 installedAt = 1L,
             ),
         rootfs = rootfs,
@@ -111,12 +94,10 @@ class LocalRuntimeControllerTest {
         var failWith: Throwable? = null
         var updateFailWith: Throwable? = null
         var applyFailWith: Throwable? = null
-        /** Hook run inside applyAgents, used to interleave a Stop with the maintenance operation. */
-        var onApply: (() -> Unit)? = null
-        val installCalls = mutableListOf<Set<String>>()
+        /** Hook run inside update, used to interleave a Stop with the maintenance operation. */
+        var onUpdate: (() -> Unit)? = null
         val installServerCalls = mutableListOf<Set<ServerKind>>()
         val updateCalls = mutableListOf<PackageVersions>()
-        val applyCalls = mutableListOf<Set<String>>()
         val applyServerCalls = mutableListOf<Set<ServerKind>>()
         var discarded = 0
         var removed = 0
@@ -131,10 +112,8 @@ class LocalRuntimeControllerTest {
 
         override suspend fun install(
             report: InstallReporter,
-            agents: Set<String>,
             servers: Set<ServerKind>,
         ): InstalledRuntime {
-            installCalls += agents
             installServerCalls += servers
             report.step(InstallStep.DownloadRootfs, 0.5f, "half")
             failWith?.let { throw it }
@@ -142,7 +121,6 @@ class LocalRuntimeControllerTest {
             val versions =
                 PackageVersions(
                     t3 = "0.1.6-pw.5",
-                    agents = agents.associateWith { "2.2.5" },
                     servers = servers.associateWith { kind -> if (kind == ServerKind.T3) "0.1.6-pw.5" else "2.5.3" },
                 )
             return runtimeWith(root, versions).also { installed = it }
@@ -155,6 +133,7 @@ class LocalRuntimeControllerTest {
             updateCalls += versions
             report.step(InstallStep.CopyEnvironment, null, null, MessageKey.ProgressCopyingEnvironment)
             updateFailWith?.let { throw it }
+            onUpdate?.invoke()
             val current = checkNotNull(installed)
             val currentServers =
                 current.metadata.servers.mapNotNull { (id, version) -> ServerKind.fromId(id)?.let { it to version } }.toMap()
@@ -168,29 +147,9 @@ class LocalRuntimeControllerTest {
             return runtimeWith(root, next).also { installed = it }
         }
 
-        override suspend fun applyAgents(
-            report: InstallReporter,
-            selected: Set<String>,
-        ): InstalledRuntime {
-            applyCalls += selected
-            applyFailWith?.let { throw it }
-            onApply?.invoke()
-            val current = checkNotNull(installed)
-            val next =
-                current.copy(
-                    metadata =
-                        current.metadata.copy(
-                            agents = selected.associateWith { current.metadata.agents[it] ?: "2.3.0" },
-                        ),
-                )
-            installed = next
-            return next
-        }
-
         override suspend fun applyServers(
             report: InstallReporter,
             selected: Set<ServerKind>,
-            agents: Set<String>,
         ): InstalledRuntime {
             applyServerCalls += selected
             applyFailWith?.let { throw it }
@@ -205,7 +164,6 @@ class LocalRuntimeControllerTest {
                                         current.metadata.servers[kind.id]
                                             ?: if (kind == ServerKind.T3) "0.1.6-pw.5" else "2.5.3"
                                     }.mapKeys { (kind, _) -> kind.id },
-                            agents = agents.associateWith { current.metadata.agents[it] ?: "2.2.5" },
                         ),
                 )
             installed = next
@@ -277,7 +235,6 @@ class LocalRuntimeControllerTest {
         states: MutableList<RuntimeState>? = null,
         killed: MutableList<Int>? = null,
         requested: MutableList<RuntimeOperation>? = null,
-        selection: AgentSelectionStore = InMemoryAgentSelectionStore(),
         serverSelection: ServerSelectionStore = InMemoryServerSelectionStore(),
         policy: RestartPolicy = RestartPolicy(listOf(1_000L, 2_000L), healthyResetMillis = 120_000L),
         watchdogPollMillis: Long = 500L,
@@ -295,8 +252,6 @@ class LocalRuntimeControllerTest {
             serverFor = serverFor ?: { server },
             healthFor = { health },
             uiPassword = { _, _ -> "ui-secret" },
-            manifestAgents = agents,
-            selectionStore = selection,
             serverSelectionStore = serverSelection,
             pinnedT3Version = pinnedT3Version,
             listener = RuntimeStateListener { state -> states?.add(state) },
@@ -319,15 +274,16 @@ class LocalRuntimeControllerTest {
     }
 
     @Test
-    fun `fresh device reports NotInstalled after recovery and offers the manifest agents`() =
+    fun `fresh device reports NotInstalled after recovery with nothing installed`() =
         controllerTest {
             val controller = controller(FakeInstaller(folder.root), FakeServer())
             controller.initialize()
             step()
 
             assertEquals(RuntimeState.NotInstalled, controller.state.value)
-            assertEquals(setOf("opencode"), controller.agents.value.selected)
-            assertEquals(agents.map { it.id }, controller.agents.value.available.map { it.id })
+            assertEquals(setOf(ServerKind.T3), controller.servers.value.selected)
+            assertTrue(controller.servers.value.installed.isEmpty())
+            assertEquals(null, controller.info.value)
         }
 
     @Test
@@ -340,7 +296,7 @@ class LocalRuntimeControllerTest {
         }
 
     @Test
-    fun `install passes the selected agents and reaches Running with t3 and agent versions`() =
+    fun `install passes the selected servers and reaches Running with the t3 version`() =
         controllerTest {
             val installer = FakeInstaller(folder.root)
             val server = FakeServer()
@@ -351,186 +307,14 @@ class LocalRuntimeControllerTest {
             controller.perform(RuntimeOperation.Install)
             step()
 
-            assertEquals(listOf(setOf("opencode")), installer.installCalls)
             assertEquals(listOf(setOf(ServerKind.T3)), installer.installServerCalls)
             assertTrue(controller.state.value is RuntimeState.Running)
             assertEquals("ui-secret", server.passwords.single())
             assertEquals("0.1.6-pw.5", controller.info.value?.t3Version)
-            assertEquals(mapOf("opencode" to "2.2.5"), controller.info.value?.agents)
-            assertEquals(mapOf("opencode" to "2.2.5"), controller.agents.value.installed)
+            assertEquals(mapOf(ServerKind.T3 to "0.1.6-pw.5"), controller.info.value?.serverVersions)
+            assertEquals(mapOf(ServerKind.T3 to "0.1.6-pw.5"), controller.servers.value.installed)
             controller.perform(RuntimeOperation.Stop)
             step()
-        }
-
-    @Test
-    fun `a selection saved before setup is used by install`() =
-        controllerTest {
-            val installer = FakeInstaller(folder.root)
-            val selection = InMemoryAgentSelectionStore()
-            val requested = mutableListOf<RuntimeOperation>()
-            val controller = controller(installer, FakeServer(), selection = selection, requested = requested)
-            controller.initialize()
-            step()
-
-            controller.setAgents(setOf("codex", "opencode"))
-            assertEquals(setOf("codex", "opencode"), selection.selected())
-            assertTrue("no runtime installed yet: no operation is queued", requested.isEmpty())
-
-            controller.perform(RuntimeOperation.Install)
-            step()
-            assertEquals(setOf("codex", "opencode"), installer.installCalls.single())
-            controller.perform(RuntimeOperation.Stop)
-            step()
-        }
-
-    @Test
-    fun `an empty agent selection is ignored and keeps the saved selection`() =
-        controllerTest {
-            val selection = InMemoryAgentSelectionStore(initial = setOf("codex"))
-            val requested = mutableListOf<RuntimeOperation>()
-            val controller = controller(FakeInstaller(folder.root), FakeServer(), selection = selection, requested = requested)
-            controller.initialize()
-            step()
-
-            controller.setAgents(emptySet())
-
-            assertEquals(setOf("codex"), controller.agents.value.selected)
-            assertEquals(setOf("codex"), selection.selected())
-            assertTrue("nothing usable was chosen: no apply is queued", requested.isEmpty())
-        }
-
-    @Test
-    fun `an unknown-only selection is ignored instead of falling back to defaults`() =
-        controllerTest {
-            val selection = InMemoryAgentSelectionStore(initial = setOf("codex"))
-            val controller = controller(FakeInstaller(folder.root), FakeServer(), selection = selection)
-            controller.initialize()
-            step()
-
-            controller.setAgents(setOf("not-an-agent"))
-
-            assertEquals(setOf("codex"), controller.agents.value.selected)
-            assertEquals(setOf("codex"), selection.selected())
-        }
-
-    @Test
-    fun `an empty selection on an installed runtime queues no apply`() =
-        controllerTest {
-            val requested = mutableListOf<RuntimeOperation>()
-            val selection = InMemoryAgentSelectionStore(initial = setOf("opencode"))
-            val controller =
-                controller(
-                    FakeInstaller(folder.root, installed = runtimeWith(folder.root)),
-                    FakeServer(),
-                    selection = selection,
-                    requested = requested,
-                )
-            controller.initialize()
-            step()
-
-            controller.setAgents(emptySet())
-
-            assertEquals(setOf("opencode"), controller.agents.value.selected)
-            assertEquals(setOf("opencode"), selection.selected())
-            assertTrue("an empty draft must not start an operation", requested.isEmpty())
-        }
-
-    @Test
-    fun `changing the selection after install queues ApplyAgents`() =
-        controllerTest {
-            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
-            val requested = mutableListOf<RuntimeOperation>()
-            val selection = InMemoryAgentSelectionStore()
-            val controller = controller(installer, FakeServer(), selection = selection, requested = requested)
-            controller.initialize()
-            step()
-
-            controller.setAgents(setOf("codex"))
-            assertEquals(listOf(RuntimeOperation.ApplyAgents), requested)
-            assertEquals(setOf("codex"), selection.selected())
-
-            controller.perform(RuntimeOperation.ApplyAgents)
-            step()
-
-            assertEquals(listOf(setOf("codex")), installer.applyCalls)
-            assertEquals(mapOf("codex" to "2.3.0"), controller.agents.value.installed)
-            assertEquals(RuntimeState.Stopped, controller.state.value)
-        }
-
-    @Test
-    fun `ApplyAgents restarts a running server and keeps it running`() =
-        controllerTest {
-            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
-            val server = FakeServer()
-            val controller = controller(installer, server)
-            controller.initialize()
-            step()
-            controller.perform(RuntimeOperation.Start)
-            step()
-            assertTrue(controller.state.value is RuntimeState.Running)
-
-            controller.setAgents(setOf("codex"))
-            controller.perform(RuntimeOperation.ApplyAgents)
-            step()
-
-            assertEquals(1, installer.applyCalls.size)
-            assertTrue(controller.state.value is RuntimeState.Running)
-            assertEquals(2, server.startAttempts)
-            controller.perform(RuntimeOperation.Stop)
-            step()
-        }
-
-    @Test
-    fun `a failed ApplyAgents records the failure and keeps the old metadata`() =
-        controllerTest {
-            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
-            installer.applyFailWith = UserFacingException(MessageKey.AgentInstallFailed, "npm failed", detail = "EAI_AGAIN")
-            val controller = controller(installer, FakeServer())
-            controller.initialize()
-            step()
-
-            controller.setAgents(setOf("codex"))
-            controller.perform(RuntimeOperation.ApplyAgents)
-            step()
-
-            assertEquals(MessageKey.AgentInstallFailed, controller.updates.value.lastFailure?.messageKey)
-            assertEquals("EAI_AGAIN", controller.updates.value.lastFailure?.detail)
-            assertEquals(mapOf("opencode" to "2.2.5"), controller.info.value?.agents)
-            assertEquals(RuntimeState.Stopped, controller.state.value)
-        }
-
-    @Test
-    fun `retrying the same selection after a failed apply queues apply again`() =
-        controllerTest {
-            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
-            val requested = mutableListOf<RuntimeOperation>()
-            val selection = InMemoryAgentSelectionStore()
-            val controller = controller(installer, FakeServer(), selection = selection, requested = requested)
-            controller.initialize()
-            step()
-
-            controller.setAgents(setOf("codex"))
-            assertEquals(listOf(RuntimeOperation.ApplyAgents), requested)
-
-            installer.applyFailWith = UserFacingException(MessageKey.AgentInstallFailed, "npm failed")
-            controller.perform(RuntimeOperation.ApplyAgents)
-            step()
-            assertEquals("the draft is persisted even though the apply failed", setOf("codex"), selection.selected())
-            assertEquals("the installed environment is still the old one", mapOf("opencode" to "2.2.5"), controller.agents.value.installed)
-
-            // The persisted selection now equals the draft, but it was never installed. The UI can
-            // still offer Apply (installed keys differ), so the same selection must run again.
-            requested.clear()
-            installer.applyFailWith = null
-            controller.setAgents(setOf("codex"))
-
-            assertEquals(listOf(RuntimeOperation.ApplyAgents), requested)
-            controller.perform(RuntimeOperation.ApplyAgents)
-            step()
-
-            assertEquals(2, installer.applyCalls.size)
-            assertEquals(mapOf("codex" to "2.3.0"), controller.agents.value.installed)
-            assertEquals(RuntimeState.Stopped, controller.state.value)
         }
 
     @Test
@@ -568,18 +352,17 @@ class LocalRuntimeControllerTest {
         }
 
     @Test
-    fun `repair installs the current selection and never discards the live environment first`() =
+    fun `repair installs the selected servers and never discards the live environment first`() =
         controllerTest {
             val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
             val controller = controller(installer, FakeServer())
             controller.initialize()
             step()
 
-            controller.setAgents(setOf("claude"))
             controller.perform(RuntimeOperation.Repair)
             step()
 
-            assertEquals(setOf("claude"), installer.installCalls.single())
+            assertEquals(listOf(setOf(ServerKind.T3)), installer.installServerCalls)
             assertEquals(0, installer.discarded)
         }
 
@@ -629,7 +412,7 @@ class LocalRuntimeControllerTest {
             val installer =
                 FakeInstaller(
                     folder.root,
-                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1", mapOf("opencode" to "2.2.5"))),
+                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1")),
                 )
             val controller = controller(installer, FakeServer())
             controller.initialize()
@@ -642,7 +425,7 @@ class LocalRuntimeControllerTest {
             assertEquals(RuntimeState.NotInstalled, controller.state.value)
             assertEquals(1, installer.removed)
             assertEquals(RuntimeUpdateState(), controller.updates.value)
-            assertTrue(controller.agents.value.installed.isEmpty())
+            assertTrue(controller.servers.value.installed.isEmpty())
         }
 
     // --- Updates ---
@@ -666,7 +449,7 @@ class LocalRuntimeControllerTest {
             val installed =
                 FakeInstaller(
                     folder.root,
-                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1", mapOf("opencode" to "2.2.0"))),
+                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1")),
                 )
             val controller = controller(installed, FakeServer())
             controller.initialize()
@@ -674,8 +457,9 @@ class LocalRuntimeControllerTest {
 
             val available = controller.updates.value.available
             assertEquals(VersionChange("0.1.4-pw.1", "0.1.6-pw.5"), available?.t3)
-            // The manifest has no agent version pins: agents move only when npm reports newer ones.
-            assertFalse(available!!.agents.any { it.change.changed })
+            // Only Cox is tracked: a T3-only install carries no server changes.
+            assertTrue(available!!.servers.isEmpty())
+            assertTrue(available.hasChanges)
             assertFalse(controller.updates.value.checkFailed)
         }
 
@@ -686,7 +470,7 @@ class LocalRuntimeControllerTest {
                 controller(
                     FakeInstaller(folder.root, installed = runtimeWith(folder.root)),
                     FakeServer(),
-                    versionSource = FixedSource(PackageVersions("0.1.7-pw.1", mapOf("opencode" to "2.3.0"))),
+                    versionSource = FixedSource(PackageVersions("0.1.7-pw.1")),
                 )
             controller.initialize()
             step()
@@ -695,7 +479,7 @@ class LocalRuntimeControllerTest {
 
             val update = controller.updates.value.available
             assertEquals(VersionChange("0.1.6-pw.5", "0.1.7-pw.1"), update?.t3)
-            assertEquals(VersionChange("2.2.5", "2.3.0"), update?.agents?.single()?.change)
+            assertTrue(update!!.servers.isEmpty())
         }
 
     @Test
@@ -703,7 +487,7 @@ class LocalRuntimeControllerTest {
         controllerTest {
             val controller =
                 controller(
-                    FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1", emptyMap()))),
+                    FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1"))),
                     FakeServer(),
                     versionSource = FixedSource(error = java.io.IOException("offline")),
                 )
@@ -721,10 +505,10 @@ class LocalRuntimeControllerTest {
                 controller(
                     FakeInstaller(
                         folder.root,
-                        installed = runtimeWith(folder.root, PackageVersions("0.1.6-pw.6", mapOf("opencode" to "2.2.5"))),
+                        installed = runtimeWith(folder.root, PackageVersions("0.1.6-pw.6")),
                     ),
                     FakeServer(),
-                    versionSource = FixedSource(PackageVersions("0.1.1", mapOf("opencode" to "2.2.5"))),
+                    versionSource = FixedSource(PackageVersions("0.1.1")),
                     pinnedT3Version = "0.1.1",
                 )
             controller.initialize()
@@ -745,7 +529,7 @@ class LocalRuntimeControllerTest {
                 controller(
                     FakeInstaller(
                         folder.root,
-                        installed = runtimeWith(folder.root, PackageVersions("0.1.6-pw.6", emptyMap())),
+                        installed = runtimeWith(folder.root, PackageVersions("0.1.6-pw.6")),
                     ),
                     FakeServer(),
                     versionSource = FixedSource(error = java.io.IOException("offline")),
@@ -763,7 +547,7 @@ class LocalRuntimeControllerTest {
         controllerTest {
             val controller =
                 controller(
-                    FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.2.0", mapOf("opencode" to "2.2.5")))),
+                    FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.2.0"))),
                     FakeServer(),
                     pinnedT3Version = "0.1.1",
                 )
@@ -775,7 +559,7 @@ class LocalRuntimeControllerTest {
     @Test
     fun `a same version Cox bundle is offered npm migration`() = controllerTest {
         val controller = controller(
-            FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.1.14", mapOf("opencode" to "2.2.5")))),
+            FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.1.14"))),
             FakeServer(),
             pinnedT3Version = "0.1.14",
         )
@@ -790,7 +574,7 @@ class LocalRuntimeControllerTest {
 
     @Test
     fun `a migrated npm Cox does not offer migration again`() = controllerTest {
-        val runtime = runtimeWith(folder.root, PackageVersions("0.1.14", mapOf("opencode" to "2.2.5")))
+        val runtime = runtimeWith(folder.root, PackageVersions("0.1.14"))
         val rootfs = runtime.rootfs
         val module = File(rootfs, "usr/local/lib/node_modules/@doublepi123/cox")
         File(module, "dist/client").mkdirs()
@@ -805,12 +589,12 @@ class LocalRuntimeControllerTest {
     }
 
     @Test
-    fun `update restarts the server and passes t3 plus selected agent targets`() =
+    fun `update restarts the server and passes the Cox target`() =
         controllerTest {
             val installed =
                 FakeInstaller(
                     folder.root,
-                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1", mapOf("opencode" to "2.2.5"))),
+                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1")),
                 )
             val controller = controller(installed, FakeServer())
             controller.initialize()
@@ -822,10 +606,11 @@ class LocalRuntimeControllerTest {
             controller.perform(RuntimeOperation.Update)
             step()
 
-            assertEquals(PackageVersions("0.1.6-pw.5", mapOf("opencode" to "2.2.5")), installed.updateCalls.single())
+            assertEquals(PackageVersions("0.1.6-pw.5"), installed.updateCalls.single())
             assertTrue(controller.state.value is RuntimeState.Running)
             assertEquals(null, controller.updates.value.lastFailure)
             assertEquals("0.1.6-pw.5", controller.info.value?.t3Version)
+            assertEquals(mapOf(ServerKind.T3 to "0.1.6-pw.5"), controller.servers.value.installed)
             controller.perform(RuntimeOperation.Stop)
             step()
         }
@@ -836,7 +621,7 @@ class LocalRuntimeControllerTest {
             val installed =
                 FakeInstaller(
                     folder.root,
-                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1", mapOf("opencode" to "2.2.5"))),
+                    installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1")),
                 )
             installed.updateFailWith = UserFacingException(MessageKey.UpdateNotEnoughSpace, "no space", detail = "df")
             val controller = controller(installed, FakeServer())
@@ -892,7 +677,7 @@ class LocalRuntimeControllerTest {
             controller.perform(RuntimeOperation.Repair)
             step()
 
-            assertEquals("the user-requested repair still installs", 1, installer.installCalls.size)
+            assertEquals("the user-requested repair still installs", 1, installer.installServerCalls.size)
             assertFalse(controller.state.value is RuntimeState.Running)
             assertFalse(controller.state.value is RuntimeState.Starting)
             assertEquals(RuntimeState.Stopped, controller.state.value)
@@ -922,9 +707,9 @@ class LocalRuntimeControllerTest {
         }
 
     @Test
-    fun `a Stop during an agent change suppresses the automatic restart`() =
+    fun `a Stop during an update suppresses the automatic restart`() =
         controllerTest {
-            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root))
+            val installer = FakeInstaller(folder.root, installed = runtimeWith(folder.root, PackageVersions("0.1.4-pw.1")))
             val controller = controller(installer, FakeServer())
             controller.initialize()
             step()
@@ -932,39 +717,13 @@ class LocalRuntimeControllerTest {
             step()
             assertTrue(controller.state.value is RuntimeState.Running)
 
-            controller.setAgents(setOf("codex"))
-            installer.onApply = { controller.stop() }
-            controller.perform(RuntimeOperation.ApplyAgents)
+            installer.onUpdate = { controller.stop() }
+            controller.perform(RuntimeOperation.Update)
             step()
 
+            assertEquals("the update itself still runs", 1, installer.updateCalls.size)
             assertFalse("a maintenance operation must not restart after Stop", controller.state.value is RuntimeState.Running)
             assertFalse(controller.state.value is RuntimeState.Starting)
             assertEquals(RuntimeState.Stopped, controller.state.value)
-        }
-
-    @Test
-    fun `cox-coupled omo repairs a mismatched higher npm version back to the Cox supported pin`() =
-        controllerTest {
-            val runtime = runtimeWith(folder.root, PackageVersions("0.1.96", mapOf("omo" to "5.1.72")))
-            val rootfs = runtime.rootfs
-            val module = File(rootfs, "usr/local/lib/node_modules/@doublepi123/cox")
-            File(module, "dist/client").mkdirs()
-            File(module, "node_modules/node-pty").mkdirs()
-            File(module, "dist/bin.mjs").writeText("")
-            File(module, "dist/client/index.html").writeText("")
-            File(module, "package.json").writeText("""{"name":"@doublepi123/cox","version":"0.1.96"}""")
-            val controller =
-                controller(
-                    FakeInstaller(folder.root, installed = runtime),
-                    FakeServer(),
-                    selection = InMemoryAgentSelectionStore(setOf("omo")),
-                    versionSource = FixedSource(PackageVersions("0.1.96", mapOf("omo" to "5.1.69"))),
-                    pinnedT3Version = "0.1.96",
-                )
-            controller.initialize()
-            step()
-
-            val update = controller.updates.value.available!!
-            assertEquals(VersionChange("5.1.72", "5.1.69"), update.agents.single().change)
         }
 }

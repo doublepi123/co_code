@@ -90,7 +90,7 @@ class CoxNpmRuntimeDeviceTest {
         )
         try {
             check(HealthProbe.isPortFree(ServerKind.T3.port)) { "Probe port is already occupied" }
-            val installed = installer.install(report, setOf("codex"), setOf(ServerKind.T3))
+            val installed = installer.install(report, setOf(ServerKind.T3))
             val version = checkNotNull(installed.metadata.servers[ServerKind.T3.id])
             assertTrue(InstalledComponents.isCoxNpmInstall(installed.rootfs))
             assertFalse(File(installed.rootfs, "opt/t3").exists())
@@ -119,7 +119,7 @@ class CoxNpmRuntimeDeviceTest {
 
             val before = paths.metadataFile.readText()
             val rejected = runCatching {
-                installer.update(report, PackageVersions(t3 = "999999.0.0", agents = installed.metadata.agents))
+                installer.update(report, PackageVersions(t3 = "999999.0.0"))
             }.exceptionOrNull()
             assertNotNull("Unpublished target must fail", rejected)
             assertTrue("Expected a package-install failure: $rejected", rejected is UserFacingException)
@@ -133,7 +133,7 @@ class CoxNpmRuntimeDeviceTest {
             server.stop()
             Log.i(TAG, "FAILED_UPDATE_ROLLBACK_OK")
 
-            val updated = installer.update(report, PackageVersions(t3 = version, agents = installed.metadata.agents))
+            val updated = installer.update(report, PackageVersions(t3 = version))
             assertEquals(version, updated.metadata.t3Version)
             assertTrue(InstalledComponents.isCoxNpmInstall(updated.rootfs))
             assertFalse(File(updated.rootfs, "opt/t3").exists())

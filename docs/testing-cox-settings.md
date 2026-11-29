@@ -1,70 +1,19 @@
-# Cox-only settings and Agent integration
+# Cox settings integration
 
-CoCode now runs Cox as its only local server and accepts Cox-compatible remote
-server records. OpenChamber installation, launching, protocol selection and
-native Codex device/API-key login are removed. Provider authentication belongs
-to Cox; CoCode does not query or display Codex login state.
+CoCode installs, updates, repairs and runs Cox (`@doublepi123/cox`) with the Alpine packages and native build prerequisites Cox needs. Cox provider settings own coding-agent installation, updates, removal, provider configuration and sign-in. CoCode does not seed provider instances or maintain an agent selection.
 
 ## Configuration flow
 
-After setup, Home offers **Model center** and **Agent settings and installation**.
-Opening either shortcut records its fixed Cox route, discards any pooled local
-chat page, starts Cox when stopped and opens the page through the existing
-profile-bound session authentication flow. Model-service URLs, protocols, API
-keys, discovered/manual models and provider bindings are configured and saved
-by Cox, without a second native credential store.
+Home links to Cox's model center and provider settings in the authenticated local WebView. CoCode starts Cox when needed and keeps `COX_UPDATES_MANAGED_BY=CoCode`, so Cox's own update mechanism remains disabled while CoCode manages Cox package updates.
 
-The model center requires Cox 0.1.21 or newer. An older installed runtime keeps
-Agent settings available and receives an update hint instead of an invalid
-model-center link. The bundled setup fallback is Cox 0.1.96.
+The bundled Cursor SDK check is limited to verifying SDK files within the Cox package; CoCode does not install or select Cursor as an agent. The Alpine environment retains `nodejs`, `npm`, `bash`, `git`, `curl`, `ripgrep`, `openssh-client`, `ca-certificates`, `python3`, `uv`, `tar`, `gzip`, `bzip2`, `unzip`, `gcompat`, and native build tools for Cox's `node-pty`. Staged verification repairs missing managed prerequisites in older environments.
 
-## Agent installation coverage
+## Existing installations
 
-| Agent | Installation and configuration |
-|---|---|
-| OMO Native | npm `omo-ai` coupled to the installed Cox server's `OMO_VERSION` (fallback `5.1.69`); Cox driver `omo` |
-| Oh My Pi | GitHub Release `can1357/oh-my-pi` standalone musl binary (`omp-linux-musl-arm64` / `omp-linux-musl-x64`) verified against `SHA256SUMS.txt` (fallback `18.20.3`); Cox driver `omp` |
-| Codex | npm `@openai/codex`; authentication in Cox |
-| Claude Code | npm `@anthropic-ai/claude-code`; Cox driver `claudeAgent` |
-| OpenCode | npm `@opencode/cli` |
-| Grok | npm `@xai-official/grok` |
-| Pi | npm `@earendil-works/pi-coding-agent` |
-| Cursor | SDK included with Cox; selecting verifies its presence, deselecting preserves the SDK |
-| Antigravity | Managed installer in Cox Agent settings |
-| ACP registry agents | Cox registry and managed installers; `uv` and archive prerequisites included |
-| Fx, Muse | Upstream/manual executables configured in Cox; no automatic CoCode installer |
+Old CoCode metadata may contain an `agents` map. The metadata reader ignores unknown fields, and newly written metadata does not include that map. Old persisted agent-selection preferences are no longer read. Existing agent binaries, npm packages and links in the rootfs are never deleted by detection, repair staging, or Cox updates; copied environments retain those files, and Cox can continue to use and manage them.
 
-Npm package changes remain staged and verified before an atomic activation.
-Failed installs retain the previous environment. New Cox provider entries use
-modern instance envelopes and preserve instances already configured or disabled.
+## Verification scope
 
-## Upgrade and data handling
+Unit tests cover metadata compatibility, Cox package installation/update, prerequisite repair, native modules, the bundled SDK check, atomic staging and rollback, settings routes and translations. Android device tests are required to establish ABI/PRoot behavior; successful package metadata is not proof that every Cox-managed provider works on Android/Alpine.
 
-- The stable local identity stays `local-t3`; the original `local` identity still
-  migrates to it. Retired local identities are never reopened as another server.
-- Retired-only environments can run Cox setup again while preserving the external
-  guest home and workspace. Mixed metadata retains Cox and drops retired server
-  identities. Program cleanup is limited to the staged retired package, bin links
-  and policy files.
-- Saved remote entries declaring a retired or unknown protocol are not loaded
-  as Cox. Reading them does not overwrite their stored records.
-- Existing Codex credentials and sessions are not deleted by removing the native
-  login implementation. Cox and its agents continue to own those files.
-
-## Verification
-
-On November 4, 2026:
-
-- 544 JVM tests pass, including staged installation/selection, retired metadata,
-  provider defaults, authentication isolation and old Cox feature gating.
-- 61 offline Python tests pass.
-- Full debug APK and instrumentation APK builds pass with the native runtime
-  build task included (unchanged native outputs are reused by Gradle).
-- 17 targeted Android 35 x86_64 emulator tests pass: Cox settings callbacks and
-  disabled controls, saved protocol migration, maintenance wording and remote
-  server ordering. The test application ID is `io.cocode.coxtest`, separate from
-  the production app.
-
-These checks do not certify ARM64 physical-device installation, provider
-accounts, model inference or every upstream Agent binary on Android/Alpine.
-Older dual-server testing and release documents describe historical results.
+The Cox provider UI and provider-specific installation/authentication are maintained by Cox and are not native CoCode flows.

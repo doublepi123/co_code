@@ -78,7 +78,6 @@ class RestartBudgetCleanupTest {
 
         override suspend fun install(
             report: InstallReporter,
-            agents: Set<String>,
             servers: Set<ServerKind>,
         ): InstalledRuntime = runtime
 
@@ -87,15 +86,9 @@ class RestartBudgetCleanupTest {
             versions: io.cocode.app.runtime.install.PackageVersions,
         ): InstalledRuntime = runtime
 
-        override suspend fun applyAgents(
-            report: InstallReporter,
-            selected: Set<String>,
-        ): InstalledRuntime = runtime
-
         override suspend fun applyServers(
             report: InstallReporter,
             selected: Set<ServerKind>,
-            agents: Set<String>,
         ): InstalledRuntime = runtime
 
         override fun discardEnvironment() = Unit
@@ -129,7 +122,6 @@ class RestartBudgetCleanupTest {
                     port = 3773,
                     t3Version = "0.1.6-pw.5",
                     servers = mapOf("t3" to "0.1.6-pw.5"),
-                    agents = mapOf("opencode" to "2.2.5"),
                     installedAt = 1L,
                 ),
             rootfs = rootfs,

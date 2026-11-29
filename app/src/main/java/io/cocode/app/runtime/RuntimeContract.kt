@@ -3,7 +3,7 @@ package io.cocode.app.runtime
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Contract between the runtime layer (PRoot + Alpine + Cox + agents) and the UI layer.
+ * Contract between the runtime layer (PRoot + Alpine + Cox) and the UI layer.
  * The UI only depends on this file; implementations live in io.cocode.app.runtime.*.
  */
 
@@ -19,19 +19,16 @@ enum class InstallStep {
     /** Install and verify the Cox npm server. */
     InstallServer,
 
-    /** Install selected npm CLIs and select SDKs bundled with Cox. */
-    InstallAgents,
     Verify,
     ;
 
     companion object {
         /** Steps of a first setup or a repair, in order. */
         val setupSteps: List<InstallStep> =
-            listOf(DownloadRootfs, ExtractRootfs, InstallPackages, InstallServer, InstallAgents, Verify)
+            listOf(DownloadRootfs, ExtractRootfs, InstallPackages, InstallServer, Verify)
 
-        /** Steps of a T3 Code / agent CLI update, in order. */
-        val updateSteps: List<InstallStep> =
-            listOf(CopyEnvironment, InstallServer, InstallAgents, Verify)
+        /** Steps of a Cox update, in order. */
+        val updateSteps: List<InstallStep> = listOf(CopyEnvironment, InstallServer, Verify)
     }
 }
 
@@ -106,12 +103,6 @@ enum class MessageKey {
     /** The T3 Code server bundle could not be downloaded, verified or extracted. */
     ServerInstallFailed,
 
-    /** One of the selected agent CLIs could not be installed from npm. */
-    AgentInstallFailed,
-
-    /** No agent is selected; at least one is required. */
-    AgentsRequired,
-
     /** The T3 Code port is held by another app. */
     PortInUse,
 
@@ -151,9 +142,6 @@ enum class MessageKey {
     /** Install sub-step: downloading and unpacking T3 Code. */
     ProgressInstallingServer,
 
-    /** Install sub-step: installing the selected agent CLIs. */
-    ProgressInstallingAgents,
-
     /** Install sub-step: checking the installation. */
     ProgressVerifying,
 
@@ -179,18 +167,10 @@ data class VersionChange(
     val changed: Boolean get() = current != target
 }
 
-/** One agent CLI that moves to a new version. */
-data class AgentChange(
-    val id: String,
-    val displayName: String,
-    val change: VersionChange,
-)
-
-/** Newer Cox and agent CLI versions the installed runtime can move to. */
+/** Newer Cox versions the installed runtime can move to. */
 data class RuntimeUpdate(
     /** Cox's change. [current] equals [target] when Cox is not installed. */
     val t3: VersionChange,
-    val agents: List<AgentChange> = emptyList(),
     /** Server-keyed changes retained for callers using the historical selection API. */
     val servers: Map<ServerKind, VersionChange> = emptyMap(),
     /**
@@ -200,7 +180,7 @@ data class RuntimeUpdate(
     val replacesLegacyT3: Boolean = false,
     val migratesCoxToNpm: Boolean = false,
 ) {
-    val hasChanges: Boolean get() = migratesCoxToNpm || t3.changed || agents.any { it.change.changed } || servers.values.any { it.changed }
+    val hasChanges: Boolean get() = migratesCoxToNpm || t3.changed || servers.values.any { it.changed }
 }
 
 /** Why the last update attempt failed. The previous environment is kept and still usable. */
@@ -222,7 +202,7 @@ data class RuntimeUpdateState(
     val lastCheckedAtMs: Long? = null,
     /** The last check could not reach GitHub or the npm registry. [available] may still come from bundled versions. */
     val checkFailed: Boolean = false,
-    /** Set when the last update or agent change failed; cleared by a new one or [LocalRuntimeController.dismissUpdateFailure]. */
+    /** Set when the last update failed; cleared by [LocalRuntimeController.dismissUpdateFailure]. */
     val lastFailure: UpdateFailure? = null,
 )
 
@@ -233,8 +213,6 @@ data class RuntimeInfo(
     val t3Version: String?,
     /** Installed server versions, keyed by kind. */
     val serverVersions: Map<ServerKind, String> = emptyMap(),
-    /** Installed agent versions, keyed by agent id. */
-    val agents: Map<String, String>,
     val nodeVersion: String?,
     val diskUsageBytes: Long?,
     val freeSpaceBytes: Long?,
@@ -255,9 +233,6 @@ interface LocalRuntimeController {
 
     val info: StateFlow<RuntimeInfo?>
 
-    /** Available agents, the saved selection, required dependencies and the installed versions. */
-    val agents: StateFlow<AgentsState>
-
     /** Selected/installed servers and the one active server. */
     val servers: StateFlow<ServersState>
 
@@ -266,17 +241,6 @@ interface LocalRuntimeController {
 
     /** Stops the former server and starts [kind]; ignored unless [kind] is installed. */
     fun selectServer(kind: ServerKind)
-
-    /**
-     * Persists a new agent selection. An empty set, or one with no agent this build offers, is
-     * ignored: the previous valid selection is kept, because the UI calls this straight from a
-     * click and a draft may briefly select nothing. When a runtime is installed, queues
-     * [RuntimeOperation.ApplyAgents]: stops the server, installs additions and removes deselected
-     * agents in place, verifies, updates metadata and restarts the server if it was running. The
-     * same selection is applied again when the installed set still differs from it, so retrying
-     * after a failed apply works even though the selection was already persisted.
-     */
-    fun setAgents(selected: Set<String>)
 
     fun install()
 
@@ -296,7 +260,7 @@ interface LocalRuntimeController {
     /** Update check state and the outcome of the last update. */
     val updates: StateFlow<RuntimeUpdateState>
 
-    /** Checks GitHub and npm for newer T3 Code / agent versions now (no-op while a check runs). */
+    /** Checks npm for a newer Cox version now (no-op while a check runs). */
     fun checkForUpdates()
 
     /**

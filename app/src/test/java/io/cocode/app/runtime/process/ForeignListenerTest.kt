@@ -35,7 +35,6 @@ class ForeignListenerTest {
                     abi = "arm64-v8a",
                     port = port,
                     t3Version = "0.1.6-pw.5",
-                    agents = mapOf("opencode" to "2.2.5"),
                     installedAt = 1L,
                 ),
             rootfs = File(folder.root, "rootfs"),
@@ -204,8 +203,9 @@ class ForeignListenerTest {
         assertEquals(0, spawned.size)
     }
 
+    /** A stale record in the legacy T3 Code data directory of a non-Cox bundle. */
     private fun staleRunRecord(): File =
-        File(RuntimePaths(folder.root).home, "${T3ProviderDefaults.T3_HOME_DIR}/userdata/server-runtime.json").apply {
+        File(RuntimePaths(folder.root).home, ".t3/userdata/server-runtime.json").apply {
             parentFile?.mkdirs()
             writeText("""{"pid":17190,"origin":"http://127.0.0.1:$port"}""")
         }

@@ -8,7 +8,7 @@ val DEFAULT_SERVERS: Set<ServerKind> = setOf(ServerKind.T3)
 
 /**
  * What the UI shows for server selection. [installed] holds every installed server's version and
- * [active] is the one process allowed to run. This is a separate axis from [AgentsState].
+ * [active] is the one process allowed to run.
  */
 data class ServersState(
     val selected: Set<ServerKind> = DEFAULT_SERVERS,
@@ -151,10 +151,3 @@ fun sanitizeServerSelection(
         installed.isNotEmpty() -> installed
         else -> DEFAULT_SERVERS
     }
-
-/** Compatibility dependency API: Cox has no mandatory CLI agent dependency. */
-fun requiredAgentsForServers(
-    selected: Set<ServerKind>,
-    installed: Set<ServerKind>,
-    knownAgents: Set<String>,
-): Set<String> = emptySet()

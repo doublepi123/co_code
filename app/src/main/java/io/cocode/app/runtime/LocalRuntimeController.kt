@@ -8,7 +8,6 @@ import io.cocode.app.runtime.install.PackageVersions
 import io.cocode.app.runtime.install.RuntimeInstaller
 import io.cocode.app.runtime.install.RuntimeEnvironmentInstaller
 import io.cocode.app.runtime.install.installedServerVersions
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.runtime.process.HealthProbe
 import io.cocode.app.runtime.process.RuntimeServer
 import kotlinx.coroutines.CancellationException
@@ -36,7 +35,7 @@ fun interface RuntimeStateListener {
 }
 
 /** The operations that must run inside the foreground service's lifetime. */
-enum class RuntimeOperation { Install, Start, Repair, Stop, Uninstall, Restart, Update, ApplyAgents, ApplyServers, SelectServer }
+enum class RuntimeOperation { Install, Start, Repair, Stop, Uninstall, Restart, Update, ApplyServers, SelectServer }
 
 /**
  * Gate between the UI and the controller. [request] must bring the foreground service up first and
@@ -47,16 +46,16 @@ fun interface ForegroundStarter {
 }
 
 /**
- * Owns the Linux runtime lifecycle: install, start, stop, repair, uninstall, server/agent selection,
- * server switching and crash recovery.
+ * Owns the Linux runtime lifecycle: install, start, stop, repair, uninstall, Cox updates, server
+ * selection, server switching and crash recovery. Coding agents are Cox's to manage.
+
  *
  * Public actions queue behind [operationLock]; the watchdog's recovery takes the same lock. [busy]
  * is true from the moment an action is queued until it has finished, so the service can tell "work
  * in progress" from "resting" without guessing from intermediate states.
  *
- * Intent: [wantsRunning] records what the user asked for. Start, Install, Repair and ApplyAgents
- * (which restarts a previously running server) set it; Stop and Uninstall clear it. Only a set
- * intent allows automatic crash recovery.
+ * Intent: [wantsRunning] records what the user asked for. Start, Install and Repair set it; Stop and
+ * Uninstall clear it. Only a set intent allows automatic crash recovery.
  */
 class DefaultLocalRuntimeController(
     private val paths: RuntimePaths,
@@ -65,9 +64,6 @@ class DefaultLocalRuntimeController(
     private val serverFor: (ServerKind) -> RuntimeServer,
     private val healthFor: (ServerKind) -> HealthProbe = { HealthProbe.Loopback },
     private val uiPassword: (RuntimePaths, ServerKind) -> String = RuntimeSecrets::uiPassword,
-    /** The agents the manifest offers; production passes them, tests may use a subset. */
-    private val manifestAgents: List<AgentSpec> = emptyList(),
-    private val selectionStore: AgentSelectionStore = InMemoryAgentSelectionStore(),
     /** Persisted server choice; defaults to T3 for a fresh install. */
     private val serverSelectionStore: ServerSelectionStore = FileServerSelectionStore(paths.root),
     /** The manifest's T3 version, offered even when GitHub cannot be reached. */
@@ -111,23 +107,11 @@ class DefaultLocalRuntimeController(
     private var installedT3IsLegacy = false
     private var installedCoxNeedsNpmMigration = false
 
-    private val knownAgentIds = manifestAgents.map { it.id }.toSet()
-    private val initialSelection = sanitizeSelection(selectionStore.selected())
     private val initialServerSelection = serverSelectionStore.load()
     private val initialServers = sanitizeServerSelection(initialServerSelection.selected)
     private val initialActive =
         initialServerSelection.active.takeIf { it in initialServers }
             ?: preferredActive(initialServers, emptySet())
-    private val mutableAgents =
-        MutableStateFlow(
-            AgentsState(
-                available = manifestAgents,
-                selected = initialSelection,
-                installed = emptyMap(),
-                required = requiredAgentsForServers(initialServers, emptySet(), knownAgentIds),
-            ),
-        )
-    override val agents: StateFlow<AgentsState> = mutableAgents.asStateFlow()
 
     private val mutableServers =
         MutableStateFlow(
@@ -148,10 +132,6 @@ class DefaultLocalRuntimeController(
 
     /** Operations and recovery jobs queued or running; count and [busy] change together (see WorkCounter). */
     private val work = WorkCounter()
-
-    init {
-        if (selectionStore.selected() != initialSelection) selectionStore.save(initialSelection)
-    }
 
     private fun beginWork() = work.begin()
 
@@ -258,32 +238,6 @@ class DefaultLocalRuntimeController(
 
     override fun restart() = requestRun(RuntimeOperation.Restart)
 
-    override fun setAgents(selected: Set<String>) {
-        // An empty or unknown-only set is a draft the UI may legitimately hold (for example while
-        // its last checkbox is off). Keep the previous valid selection instead of throwing: this
-        // method is called straight from a click handler, where an exception kills the app.
-        val sanitized = knownSelectionOrNull(selected) ?: return
-        val persisted = mutableAgents.value.selected
-        val effective = sanitized + mutableAgents.value.required
-        // The persisted selection can already be ahead of what is installed after a failed apply.
-        // Retrying the same draft must apply again, so the no-op also requires the installed set to
-        // match; comparing only against `persisted` would swallow that retry.
-        val installed =
-            installedVersions?.agents?.keys
-                ?: mutableAgents.value.installed.keys.takeIf { it.isNotEmpty() }
-        val needsApply = installed != null && effective != installed
-        if (sanitized == persisted && !needsApply) return
-        if (sanitized != persisted) {
-            selectionStore.save(sanitized)
-            mutableAgents.update { it.copy(selected = sanitized) }
-        }
-        // Before an install the selection is simply used by Set up; with an installed environment the
-        // change is applied through a staging copy by the service.
-        if (needsApply) {
-            requestRun(RuntimeOperation.ApplyAgents)
-        }
-    }
-
     override fun setServers(selected: Set<ServerKind>) {
         if (selected.isEmpty()) return
         val persisted = mutableServers.value.selected
@@ -301,7 +255,6 @@ class DefaultLocalRuntimeController(
                 }
             mutableServers.update { it.copy(selected = selected, active = nextActive) }
             persistServers(ServerSelection(selected, nextActive))
-            updateRequiredAgents()
         }
         if (needsApply) {
             requestRun(RuntimeOperation.ApplyServers)
@@ -318,7 +271,7 @@ class DefaultLocalRuntimeController(
     }
 
     /**
-     * Checks GitHub and npm now. Runs outside operationLock, so it can finish while an operation is
+     * Checks npm for Cox now. Runs outside operationLock, so it can finish while an operation is
      * queued. Ignored while a check is already running, and when the runtime is not installed.
      */
     override fun checkForUpdates() {
@@ -342,7 +295,6 @@ class DefaultLocalRuntimeController(
         when (operation) {
             RuntimeOperation.Install -> launch(FailurePhase.Install, token) { installLocked(thenStart = true, token = it) }
             RuntimeOperation.Update -> launch(FailurePhase.Runtime, token) { updateLocked(it) }
-            RuntimeOperation.ApplyAgents -> launch(FailurePhase.Runtime, token) { applyAgentsLocked(it) }
             RuntimeOperation.ApplyServers -> launch(FailurePhase.Runtime, token) { applyServersLocked(it) }
             RuntimeOperation.SelectServer -> launch(FailurePhase.Start, token) { selectServerLocked(it) }
             RuntimeOperation.Start -> {
@@ -383,11 +335,9 @@ class DefaultLocalRuntimeController(
                     stopLocked()
                     withContext(ioDispatcher) { installer.removeAll() }
                     mutableInfo.value = null
-                    mutableAgents.update { it.copy(installed = emptyMap()) }
                     mutableServers.update {
                         it.copy(installed = emptyMap(), active = it.selected.firstOrNull() ?: ServerKind.T3)
                     }
-                    updateRequiredAgents()
                     installedVersions = null
                     latestKnown = null
                     mutableUpdates.value = RuntimeUpdateState()
@@ -444,7 +394,6 @@ class DefaultLocalRuntimeController(
             mutableServers.update {
                 it.copy(installed = emptyMap(), active = it.selected.firstOrNull() ?: ServerKind.T3)
             }
-            updateRequiredAgents()
             publish(RuntimeState.NotInstalled)
         } else {
             adopt(existing)
@@ -462,12 +411,9 @@ class DefaultLocalRuntimeController(
             return
         }
         cancelRequested = false
-        val requestedAgents = mutableAgents.value.selected
         val selectedServers = sanitizeServerSelection(mutableServers.value.selected)
-        val effectiveAgents =
-            requestedAgents + requiredAgentsForServers(selectedServers, emptySet(), knownAgentIds)
         publish(RuntimeState.Installing(InstallStep.DownloadRootfs, 0f, null))
-        val installed = installer.install(installReporter(updating = false), effectiveAgents, selectedServers)
+        val installed = installer.install(installReporter(updating = false), selectedServers)
         adopt(installed)
         recomputeAvailable(installed)
         maybeCheckForUpdates()
@@ -493,7 +439,7 @@ class DefaultLocalRuntimeController(
         }
 
     /**
-     * Updates T3 Code and the selected agents to the available targets. The server is stopped first.
+     * Updates Cox to the available target. The server is stopped first.
      * A failure keeps the previous environment (which the installer never touches before the swap):
      * it sets [RuntimeUpdateState.lastFailure] and does not publish [RuntimeState.Failed]. Afterwards
      * the server is restarted when it was running, otherwise the state rests at Stopped.
@@ -504,14 +450,6 @@ class DefaultLocalRuntimeController(
         val runtime = withContext(ioDispatcher) { installer.installedRuntime() } ?: return
         val wasRunning = mutableState.value.let { it is RuntimeState.Running || it is RuntimeState.Starting } || wantsRunning
 
-        val selectedAgents = mutableAgents.value.selected
-        val effectiveAgents = selectedAgents + mutableAgents.value.required
-        val agentTargets =
-            effectiveAgents.associateWith { id ->
-                target.agents.firstOrNull { it.id == id }?.change?.target
-                    ?: runtime.metadata.agents[id]
-                    ?: ""
-            }
         val installedServers = installedServerVersions(runtime.rootfs, runtime.metadata).keys
         val serverTargets =
             installedServers.associateWith { kind ->
@@ -522,7 +460,6 @@ class DefaultLocalRuntimeController(
         val versions =
             PackageVersions(
                 t3 = target.t3.target,
-                agents = agentTargets,
                 servers = serverTargets.filterKeys { it != ServerKind.T3 },
             )
 
@@ -555,57 +492,17 @@ class DefaultLocalRuntimeController(
         startLocked(manual = true, token = token)
     }
 
-    /**
-     * Applies the saved agent selection to the installed environment. The server is stopped first;
-     * the installer removes no-longer-selected packages, installs new ones, verifies and rewrites the
-     * metadata. A failure keeps the previous metadata and records [RuntimeUpdateState.lastFailure].
-     */
-    private suspend fun applyAgentsLocked(token: Long) {
-        val runtime = withContext(ioDispatcher) { installer.installedRuntime() } ?: return
-        val selected = mutableAgents.value.selected
-        if (selected.isEmpty()) {
-            recordFailure(UserFacingException(MessageKey.AgentsRequired, "Select at least one agent"), "agent change")
-            return
-        }
-        val effective = selected + mutableAgents.value.required
-        val wasRunning = mutableState.value.let { it is RuntimeState.Running || it is RuntimeState.Starting } || wantsRunning
-        cancelRequested = false
-        stopLocked()
-        mutableUpdates.update { it.copy(lastFailure = null) }
-        try {
-            publish(RuntimeState.Installing(InstallStep.CopyEnvironment, null, null, MessageKey.ProgressCopyingEnvironment, updating = true))
-            val updated = installer.applyAgents(installReporter(updating = true), effective)
-            adopt(updated)
-            recomputeAvailable(updated)
-        } catch (error: CancellationException) {
-            publish(RuntimeState.Stopped)
-            throw error
-        } catch (error: Throwable) {
-            recordFailure(error, "agent change")
-            adopt(runtime)
-        }
-        if (!wasRunning || !canAutoStart(token)) {
-            publish(RuntimeState.Stopped)
-            return
-        }
-        currentPhase = FailurePhase.Start
-        startLocked(manual = true, token = token)
-    }
-
     /** Applies the selected server set through staging, then restarts whichever server was active. */
     private suspend fun applyServersLocked(token: Long) {
         val runtime = withContext(ioDispatcher) { installer.installedRuntime() } ?: return
         val selectedServers = sanitizeServerSelection(mutableServers.value.selected)
-        val effectiveAgents =
-            mutableAgents.value.selected +
-                requiredAgentsForServers(selectedServers, emptySet(), knownAgentIds)
         val wasRunning = mutableState.value.let { it is RuntimeState.Running || it is RuntimeState.Starting } || wantsRunning
         cancelRequested = false
         stopLocked()
         mutableUpdates.update { it.copy(lastFailure = null) }
         try {
             publish(RuntimeState.Installing(InstallStep.CopyEnvironment, null, null, MessageKey.ProgressCopyingEnvironment, updating = true))
-            val updated = installer.applyServers(installReporter(updating = true), selectedServers, effectiveAgents)
+            val updated = installer.applyServers(installReporter(updating = true), selectedServers)
             adopt(updated)
             recomputeAvailable(updated)
         } catch (error: CancellationException) {
@@ -632,7 +529,6 @@ class DefaultLocalRuntimeController(
         stopLocked()
         mutableServers.update { it.copy(active = target) }
         persistServers(ServerSelection(mutableServers.value.selected, target))
-        updateRequiredAgents()
         if (!canAutoStart(token)) {
             publish(RuntimeState.Stopped)
             return
@@ -672,7 +568,6 @@ class DefaultLocalRuntimeController(
         val installed =
             PackageVersions(
                 t3 = t3Current,
-                agents = runtime.metadata.agents,
                 servers = installedServers,
             )
         installedVersions = installed
@@ -687,12 +582,11 @@ class DefaultLocalRuntimeController(
             state =
                 InstalledRuntimeState(
                     installed = installed,
-                    effectiveAgents = mutableAgents.value.selected + mutableAgents.value.required,
                     installedT3IsLegacy = installedT3IsLegacy,
                     installedCoxNeedsNpmMigration = installedCoxNeedsNpmMigration,
                 ),
             registry = registry,
-            manifest = pinnedT3Version to manifestAgents,
+            pinnedT3Version = pinnedT3Version,
         )
 
     /** An automatic check, throttled by [updateCheckIntervalMillis] since the last one. */
@@ -705,18 +599,16 @@ class DefaultLocalRuntimeController(
     }
 
     /**
-     * Asks GitHub and npm for newer versions, with no operationLock: the network must not hold up the
+     * Asks npm for a newer Cox version, with no operationLock: the network must not hold up the
      * runtime. Cancellation propagates. A failure keeps the currently known versions and sets
      * [RuntimeUpdateState.checkFailed].
      */
     private suspend fun runUpdateCheck() {
         val source = versionSource ?: return
         val installed = installedVersions ?: return
-        val effectiveAgents = mutableAgents.value.selected + mutableAgents.value.required
         val pinned =
             PackageVersions(
                 t3 = pinnedT3Version ?: installed.t3,
-                agents = installed.agents.filterKeys { it in effectiveAgents },
                 servers = installed.servers,
             )
         mutableUpdates.update { it.copy(checking = true) }
@@ -978,7 +870,7 @@ class DefaultLocalRuntimeController(
         mutableLog.value = (mutableLog.value + line).takeLast(MAX_LOG_LINES)
     }
 
-    /** Adopts what is installed: servers, info, the agent versions and the available update. */
+    /** Adopts what is installed: servers and info. */
     private fun adopt(runtime: InstalledRuntime) {
         val installedServers = installedServerVersions(runtime.rootfs, runtime.metadata)
         val stored = serverSelectionStore.storedSelection()
@@ -1002,19 +894,7 @@ class DefaultLocalRuntimeController(
                 active = active,
             )
         persistServers(ServerSelection(selectedServers, active))
-        updateRequiredAgents()
         refreshInfo(runtime, installedServers)
-        mutableAgents.update { it.copy(installed = runtime.metadata.agents) }
-    }
-
-    private fun updateRequiredAgents() {
-        val required =
-            requiredAgentsForServers(
-                selected = mutableServers.value.selected,
-                installed = mutableServers.value.installed.keys,
-                knownAgents = knownAgentIds,
-            )
-        mutableAgents.update { it.copy(required = required) }
     }
 
     private fun refreshInfo(
@@ -1027,15 +907,11 @@ class DefaultLocalRuntimeController(
                 alpineVersion = runtime.metadata.alpineVersion,
                 t3Version = installedServers[ServerKind.T3],
                 serverVersions = installedServers,
-                agents = runtime.metadata.agents,
                 nodeVersion = runtime.metadata.nodeVersion,
                 diskUsageBytes = directorySize(paths.root),
                 freeSpaceBytes = paths.root.usableSpace,
             )
     }
-
-    private fun displayNameOf(id: String): String =
-        manifestAgents.firstOrNull { it.id == id }?.displayName ?: id
 
     /**
      * The server that should be active when there is no valid stored choice: T3 when available,
@@ -1049,27 +925,6 @@ class DefaultLocalRuntimeController(
         return selected.firstOrNull { installed.isEmpty() || it in installed }
             ?: installed.firstOrNull()
             ?: ServerKind.T3
-    }
-
-    /** Keeps only known agents and never returns an empty set when the manifest offers anything. */
-    private fun sanitizeSelection(selected: Set<String>): Set<String> {
-        if (knownAgentIds.isEmpty()) return selected.ifEmpty { DEFAULT_AGENTS }
-        val known = selected.filter { it in knownAgentIds }.toSet()
-        if (known.isNotEmpty()) return known
-        val defaults = DEFAULT_AGENTS.filter { it in knownAgentIds }.toSet()
-        return defaults.ifEmpty { setOf(manifestAgents.first().id) }
-    }
-
-    /**
-     * An explicit selection from the UI, filtered to known agents. Null means "nothing usable was
-     * chosen" (empty, or only ids this build does not offer), which must keep the saved selection
-     * rather than fall back to the defaults: silently switching agents on a stray click would be
-     * worse than ignoring it.
-     */
-    private fun knownSelectionOrNull(selected: Set<String>): Set<String>? {
-        if (selected.isEmpty()) return null
-        if (knownAgentIds.isEmpty()) return selected
-        return selected.filter { it in knownAgentIds }.toSet().takeIf { it.isNotEmpty() }
     }
 
     /** Symlink-safe: guest links may point anywhere, so never follow them while sizing. */

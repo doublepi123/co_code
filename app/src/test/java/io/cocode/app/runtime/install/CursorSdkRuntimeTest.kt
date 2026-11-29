@@ -46,7 +46,7 @@ class CursorSdkRuntimeTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
-    private class Runner(private val failAt: Int? = null) : AgentCommandRunner {
+    private class Runner(private val failAt: Int? = null) : GuestCommandRunner {
         val scripts = mutableListOf<String>()
 
         override fun mustSucceed(script: String, failure: MessageKey, failureText: String, timeoutMinutes: Long) {

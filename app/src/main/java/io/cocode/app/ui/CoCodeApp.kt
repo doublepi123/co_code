@@ -398,7 +398,6 @@ internal fun CoCodeApp(
                         val servers by remotes.servers.collectAsStateWithLifecycle()
                         val storageState by storage.state.collectAsStateWithLifecycle()
                         val updates by runtime.updates.collectAsStateWithLifecycle()
-                        val agents by runtime.agents.collectAsStateWithLifecycle()
                         val localServers by runtime.servers.collectAsStateWithLifecycle()
                         val actions =
                             remember(local, remotes, pool, nav, entry, storage, refreshStorage, requestStorageAccess, uiPrefs, webDeps) {
@@ -472,7 +471,6 @@ internal fun CoCodeApp(
                                     onUpdate = local::update,
                                     onCheckForUpdates = local::checkForUpdates,
                                     onDismissUpdateFailure = local::dismissUpdateFailure,
-                                    onAgentsChange = runtime::setAgents,
                                     onOpenCoxSettings = { page ->
                                         if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                                             val kind = ServerKind.T3
@@ -499,7 +497,6 @@ internal fun CoCodeApp(
                             storage = storageState,
                             autoOpenLocal = uiPrefs.autoOpenLocal,
                             updates = updates,
-                            agents = agents,
                             localServers = localServers,
                         )
                     }

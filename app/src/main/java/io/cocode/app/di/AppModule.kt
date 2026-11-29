@@ -16,7 +16,6 @@ import io.cocode.app.notify.NotificationObserver
 import io.cocode.app.runtime.DefaultLocalRuntimeController
 import android.system.Os
 import io.cocode.app.runtime.ForegroundStarter
-import io.cocode.app.runtime.PrefsAgentSelectionStore
 import io.cocode.app.runtime.PrefsServerSelectionStore
 import io.cocode.app.runtime.process.ProcessScanner
 import io.cocode.app.runtime.process.RuntimeServer
@@ -32,13 +31,9 @@ import io.cocode.app.runtime.RemoteServerStore
 import io.cocode.app.runtime.RuntimePaths
 import io.cocode.app.runtime.RuntimeSecrets
 import io.cocode.app.runtime.WebSessionAuthenticator
-import io.cocode.app.runtime.install.AgentVersionResolvers
 import io.cocode.app.runtime.install.DefaultPackageVersionSource
-import io.cocode.app.runtime.install.GithubReleaseVersionSource
-import io.cocode.app.runtime.install.InstalledComponents
 import io.cocode.app.runtime.install.NpmPackageVersionSource
 import io.cocode.app.runtime.install.RuntimeInstallerImpl
-import io.cocode.app.runtime.install.VersionSourceCatalog
 import io.cocode.app.runtime.network.AndroidNetworkEvents
 import io.cocode.app.runtime.network.AndroidSystemDnsProvider
 import io.cocode.app.runtime.network.DnsRefresher
@@ -185,10 +180,6 @@ val appModule =
                     },
                     dnsProvider = dnsProvider,
                 )
-            val agentSelection =
-                PrefsAgentSelectionStore.open(
-                    context.getSharedPreferences(PrefsAgentSelectionStore.FILE, Context.MODE_PRIVATE),
-                )
             val scanner = ProcessScanner(myUid = Os.getuid(), myPid = Os.getpid().toLong())
             val prootPath = { suite().proot.absolutePath }
             DefaultLocalRuntimeController(
@@ -198,8 +189,6 @@ val appModule =
                 serverFor = { kind -> get<Map<ServerKind, RuntimeServer>>().getValue(kind) },
                 healthFor = { kind -> HealthProbe.loopback(kind) },
                 uiPassword = RuntimeSecrets::uiPassword,
-                manifestAgents = manifest.agents,
-                selectionStore = agentSelection,
                 serverSelectionStore = PrefsServerSelectionStore.open(
                     context.getSharedPreferences(PrefsServerSelectionStore.FILE, Context.MODE_PRIVATE),
                 ),
@@ -213,17 +202,8 @@ val appModule =
                 versionSource =
                     DefaultPackageVersionSource(
                         npm = NpmPackageVersionSource(get<OkHttpClient>()),
-                        catalog =
-                            VersionSourceCatalog(
-                                agents = manifest.agents,
-                                fallbackT3Version = manifest.t3.version,
-                                coxPackage = manifest.t3.npmPackage,
-                            ),
-                        resolvers =
-                            AgentVersionResolvers(
-                                github = GithubReleaseVersionSource(get<OkHttpClient>()),
-                                coxOmoVersion = { InstalledComponents.coxSupportedOmoVersion(paths.rootfs) },
-                            ),
+                        fallbackT3Version = manifest.t3.version,
+                        coxPackage = manifest.t3.npmPackage,
                     ),
             ).also { it.initialize() }
         }

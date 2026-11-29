@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import io.cocode.app.runtime.AgentChange
 import io.cocode.app.runtime.FailurePhase
 import io.cocode.app.runtime.InstallStep
 import io.cocode.app.runtime.MessageKey
@@ -74,7 +73,6 @@ private fun HomePreview(
             actions = noActions,
             storage = storage,
             updates = updates,
-            agents = PreviewData.agents,
             localServers = PreviewData.localServers,
         )
     }
@@ -85,10 +83,6 @@ private object UpdatePreviewData {
     val available =
         RuntimeUpdate(
             t3 = VersionChange(current = "0.1.6-pw.5", target = "0.1.7-pw.1"),
-            agents =
-                listOf(
-                    AgentChange("opencode", "OpenCode", VersionChange(current = "2.2.5", target = "2.3.0")),
-                ),
         )
 
     val checkedAt = System.currentTimeMillis() - 42 * 60 * 1000L
@@ -126,11 +120,7 @@ private fun HomeUpdateAvailablePreview() = HomePreview(PreviewData.running, upda
 private fun HomeUpdateAvailableLightPreview() =
     HomePreview(
         RuntimeState.Stopped,
-        // Only T3 Code changes: only its line shows.
-        updates =
-            UpdatePreviewData.offered.copy(
-                available = UpdatePreviewData.available.copy(agents = emptyList()),
-            ),
+        updates = UpdatePreviewData.offered,
     )
 
 @Preview(name = "Home · updating", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES, heightDp = 900)
@@ -412,7 +402,7 @@ private fun AppUpdateDialogPreview() {
                 AppReleaseUpdate(
                     version = "0.2.0",
                     pageUrl = "https://github.com/example/co_code/releases/tag/v0.2.0",
-                    notes = "## What's new\n- Configure Cox model services and agents\n- **Fixed**: unchecking OpenCode no longer closes the app",
+                    notes = "## What's new\n- Configure Cox model services and provider settings\n- Cox updates are managed by CoCode",
                 ),
             currentVersion = "0.1.0",
             onLater = {},

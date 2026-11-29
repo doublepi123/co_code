@@ -99,7 +99,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import io.cocode.app.runtime.AgentsState
 import io.cocode.app.runtime.InstallStep
 import io.cocode.app.runtime.RuntimeInfo
 import io.cocode.app.runtime.RuntimeState
@@ -109,7 +108,6 @@ import io.cocode.app.runtime.ServerKind
 import io.cocode.app.runtime.ServersState
 import io.cocode.app.runtime.UpdateFailure
 import io.cocode.app.runtime.VersionChange
-import io.cocode.app.runtime.manifest.AgentSpec
 import io.cocode.app.ui.components.ChamberCard
 import io.cocode.app.ui.components.ConfirmDialog
 import io.cocode.app.ui.components.DetailRow
@@ -172,7 +170,7 @@ private fun RuntimePhase.tone(): StatusTone =
         else -> StatusTone.Idle
     }
 
-private enum class PendingConfirm { Repair, Uninstall, Update, RemoveAgents }
+private enum class PendingConfirm { Repair, Uninstall, Update }
 
 /** Recommended free space before setup, with headroom over the ~1.2 GB footprint. */
 private const val LOW_SPACE_BYTES = 3L * 1024 * 1024 * 1024
@@ -218,10 +216,6 @@ internal fun LocalRuntimeCard(
     onRetry: () -> Unit,
     onRepair: () -> Unit,
     onUninstall: () -> Unit,
-    /** Available agents, the saved selection and the installed versions. */
-    agents: AgentsState = AgentsState(),
-    /** Persists a new selection; with an installed runtime this also applies it. */
-    onAgentsChange: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier,
     checking: Boolean = false,
     /** True when projects live in the shared folder, which uninstall leaves in place. */
@@ -276,33 +270,6 @@ internal fun LocalRuntimeCard(
         }
     val updatingNow = (state as? RuntimeState.Installing)?.updating == true
 
-    // Before the first setup (or after it failed, with nothing installed yet) a toggle is saved right
-    // away, so Set up / Try again use it. Afterwards toggles are staged until Apply, measured against
-    // what is actually installed. The draft may be empty for a moment (uncheck one agent before
-    // checking another); it is then never saved or applied. See AgentDraft.
-    val agentsBeforeInstall =
-        phase == RuntimePhase.NotInstalled || (phase == RuntimePhase.Failed && info == null)
-    val installedAgentIds = agents.installed.keys
-    val requiredAgents = agents.required
-    var agentDraft by remember(
-        agentsBeforeInstall,
-        if (agentsBeforeInstall) agents.selected else installedAgentIds,
-        requiredAgents,
-    ) {
-        mutableStateOf(AgentDraft.of(agents.selected, installedAgentIds, agentsBeforeInstall, locked = requiredAgents))
-    }
-    // Never sends an empty or unchanged set to the controller.
-    val applyAgents: () -> Unit = { agentDraft.applySelection()?.let { onAgentsChange(it) } }
-    val canSetUp = agentDraft.canSetUp
-    val showAgents =
-        agents.available.isNotEmpty() &&
-            phase in setOf(
-                RuntimePhase.NotInstalled,
-                RuntimePhase.Stopped,
-                RuntimePhase.Running,
-                RuntimePhase.Failed,
-            )
-
     ChamberCard(
         modifier = modifier,
         accent = if (phase == RuntimePhase.Running) ChamberTheme.colors.success else null,
@@ -323,7 +290,7 @@ internal fun LocalRuntimeCard(
                 when (shown) {
                     RuntimePhase.Checking -> Spacer(Modifier.height(48.dp))
                     RuntimePhase.Unsupported -> UnsupportedBody()
-                    RuntimePhase.NotInstalled -> NotInstalledBody(onSetUp = onSetUp, setUpEnabled = canSetUp)
+                    RuntimePhase.NotInstalled -> NotInstalledBody(onSetUp = onSetUp)
                     RuntimePhase.Installing -> {
                         val installing = live as? RuntimeState.Installing
                         // No version list here: `updating` also covers adding or removing servers and
@@ -351,8 +318,7 @@ internal fun LocalRuntimeCard(
                                 failed = it,
                                 serverName = activeName,
                                 onRetry = onRetry,
-                                // Retrying a first setup installs the picked servers and agents.
-                                retryEnabled = !agentsBeforeInstall || canSetUp,
+                                retryEnabled = true,
                                 onRepair = { confirm = PendingConfirm.Repair },
                             )
                         } ?: Spacer(Modifier.height(96.dp))
@@ -360,42 +326,12 @@ internal fun LocalRuntimeCard(
             }
         }
 
-        if (showAgents) {
-            AgentSelectionSection(
-                available = agents.available,
-                selected = agentDraft.checked,
-                installed = agents.installed,
-                enabled = !phase.isBusy,
-                beforeInstall = agentsBeforeInstall,
-                canApply = agentDraft.canApply,
-                additions = agentDraft.additions,
-                removals = agentDraft.removals,
-                locked = agentDraft.locked,
-                onToggle = { id ->
-                    val (next, save) = agentDraft.toggle(id)
-                    agentDraft = next
-                    save?.let(onAgentsChange)
-                },
-                // Removing an installed agent asks first; only adding goes straight through.
-                onApply = {
-                    if (agentDraft.needsRemovalConfirm) {
-                        confirm = PendingConfirm.RemoveAgents
-                    } else {
-                        applyAgents()
-                    }
-                },
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            )
-        }
-
-        if (showAgents) {
-            CoxSettingsSection(
-                enabled = info != null && !phase.isBusy,
-                modelCenterAvailable = supportsCoxModelCenter(info?.serverVersions?.get(ServerKind.T3) ?: info?.t3Version),
-                onOpen = onOpenCoxSettings,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            )
-        }
+        CoxSettingsSection(
+            enabled = info != null && !phase.isBusy,
+            modelCenterAvailable = supportsCoxModelCenter(info?.serverVersions?.get(ServerKind.T3) ?: info?.t3Version),
+            onOpen = onOpenCoxSettings,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        )
 
         // Below the main actions: an update offer, or why the last update didn't finish. The last
         // notice stays while the slot folds away.
@@ -490,7 +426,6 @@ internal fun LocalRuntimeCard(
         ) {
             DetailsSection(
                 info = info,
-                agents = agents,
                 actionsEnabled = !phase.isBusy,
                 autoOpen = autoOpenLocal,
                 onAutoOpenChange = onAutoOpenChange,
@@ -522,20 +457,6 @@ internal fun LocalRuntimeCard(
                     onDismiss = { confirm = null },
                 )
             }
-        PendingConfirm.RemoveAgents -> {
-            if (!agentDraft.needsRemovalConfirm) {
-                // The draft changed underneath (the install finished, or the picker was reset).
-                LaunchedEffect(Unit) { confirm = null }
-            } else {
-                // Cancel only closes the dialog: nothing is sent, the checkboxes stay as staged.
-                RemoveAgentsDialog(
-                    available = agents.available,
-                    draft = agentDraft,
-                    onConfirm = applyAgents,
-                    onDismiss = { confirm = null },
-                )
-            }
-        }
         PendingConfirm.Repair ->
             ConfirmDialog(
                 title = stringResource(R.string.repair_dialog_title),
@@ -1167,11 +1088,8 @@ private fun VersionChanges(
                 versionChangeText(t3Name, change, emphasis)
             }
         }
-    val changes =
-        listOfNotNull(t3Line?.let { t3Name to it }) +
-            update.agents
-                .filter { it.change.changed }
-                .map { it.displayName to versionChangeText(it.displayName, it.change, emphasis) }
+    val changes = listOfNotNull(t3Line?.let { t3Name to it })
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
         changes.forEach { (_, text) ->
             Text(
@@ -1564,176 +1482,9 @@ private fun SettingSwitchRow(
     }
 }
 
-/**
- * The manifest's agent checkboxes with their installed versions. With
- * nothing checked a warning line asks for one agent; Set up and Apply stay disabled meanwhile.
- */
-@Composable
-private fun AgentSelectionSection(
-    available: List<AgentSpec>,
-    selected: Set<String>,
-    installed: Map<String, String>,
-    enabled: Boolean,
-    beforeInstall: Boolean,
-    canApply: Boolean,
-    onToggle: (String) -> Unit,
-    onApply: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** Staged, not yet applied: checked but not installed. */
-    additions: Set<String> = emptySet(),
-    /** Staged, not yet applied: installed but unchecked. */
-    removals: Set<String> = emptySet(),
-    /** Needed by an installed or picked server: checked and can't be unchecked. */
-    locked: Set<String> = emptySet(),
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(
-                text = stringResource(R.string.agents_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                // After setup, say plainly what checking and unchecking do.
-                text = stringResource(if (beforeInstall) R.string.agents_hint else R.string.agents_hint_installed),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            available.forEach { spec ->
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .toggleable(
-                                value = spec.id in selected,
-                                enabled = enabled && spec.id !in locked,
-                                role = Role.Checkbox,
-                                onValueChange = { onToggle(spec.id) },
-                            )
-                            .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = spec.id in selected, onCheckedChange = null, enabled = enabled && spec.id !in locked)
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = spec.displayName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    when (spec.id) {
-                        in removals -> AgentChangeTag(stringResource(R.string.agents_will_remove), MaterialTheme.colorScheme.error)
-                        in additions -> AgentChangeTag(stringResource(R.string.agents_will_install), MaterialTheme.colorScheme.primary)
-                        else -> {
-                            installed[spec.id]?.let {
-                                Text(
-                                    text = if (it == "bundled") stringResource(R.string.agent_bundled) else it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = MonoFamily,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            AnimatedVisibility(
-                visible = selected.isEmpty(),
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = ChamberTheme.colors.warning,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.agents_none_selected),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ChamberTheme.colors.warning,
-                    )
-                }
-            }
-            // After setup the Apply row also shows for an empty draft (disabled), so the button
-            // doesn't vanish the moment the last box is unchecked.
-            if (!beforeInstall && (canApply || selected.isEmpty())) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onApply, enabled = enabled && canApply) {
-                        Text(stringResource(R.string.agents_apply))
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A small tinted label for a staged change on an agent row ("Will install" / "Will uninstall"). */
-@Composable
-private fun AgentChangeTag(
-    text: String,
-    color: Color,
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = color,
-        modifier =
-            Modifier
-                .clip(CircleShape)
-                .drawBehind { drawRect(color.copy(alpha = 0.14f)) }
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-    )
-}
-
-/**
- * Confirms an Apply that uninstalls agents. Lists exactly what goes, what is installed alongside and
- * what stays, and says that settings and projects are kept. Nothing happens until Uninstall is tapped.
- */
-@Composable
-private fun RemoveAgentsDialog(
-    available: List<AgentSpec>,
-    draft: AgentDraft,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    fun names(ids: Set<String>): String =
-        (available.filter { it.id in ids }.map { it.displayName } + (ids - available.map { it.id }.toSet()).sorted())
-            .joinToString(", ")
-    val removing = names(draft.removals)
-    val body =
-        buildList {
-            add(stringResource(R.string.agents_remove_list, removing))
-            if (draft.additions.isNotEmpty()) add(stringResource(R.string.agents_add_list, names(draft.additions)))
-            if (draft.kept.isNotEmpty()) add(stringResource(R.string.agents_keep_list, names(draft.kept)))
-            add("")
-            add(stringResource(R.string.agents_remove_body))
-        }.joinToString("\n")
-    ConfirmDialog(
-        title = pluralStringResource(R.plurals.agents_remove_title, draft.removals.size, removing),
-        body = body,
-        confirmLabel = stringResource(R.string.agents_remove_confirm),
-        onConfirm = onConfirm,
-        onDismiss = onDismiss,
-        destructive = true,
-    )
-}
-
 @Composable
 private fun DetailsSection(
     info: RuntimeInfo?,
-    agents: AgentsState,
     actionsEnabled: Boolean,
     autoOpen: Boolean?,
     onAutoOpenChange: (Boolean) -> Unit,
@@ -1780,9 +1531,6 @@ private fun DetailsSection(
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     val unknown = stringResource(R.string.unknown_value)
                     DetailRow(stringResource(R.string.detail_t3), info.t3Version ?: unknown)
-                    agents.available.filter { it.id in info.agents }.forEach { spec ->
-                        DetailRow(spec.displayName, info.agents[spec.id] ?: unknown)
-                    }
                     DetailRow(stringResource(R.string.detail_node), info.nodeVersion ?: unknown)
                     DetailRow(stringResource(R.string.detail_alpine), info.alpineVersion)
                     DetailRow(stringResource(R.string.detail_abi), info.abi)
