@@ -460,8 +460,7 @@ internal fun CoCodeApp(
                                     },
                                     onSharedStorageChange = { on ->
                                         storageJobs.trySend {
-                                            if (on) storage.setEnabledWithFullDirectoryConsent(true)
-                                            else storage.setEnabled(false)
+                                            storage.setEnabled(on)
                                         }
                                     },
                                     onAllowStorageAccess = requestStorageAccess,

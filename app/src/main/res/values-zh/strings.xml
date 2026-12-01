@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 简体中文。与 values/strings.xml 的键和占位符一一对应（由 StringResourcesTest 校验）。 -->
 <resources>
-    <string name="storage_codex_dir" translatable="false">codex/</string>
-    <string name="storage_claude_dir" translatable="false">claude/</string>
-    <string name="guest_opencode" translatable="false">~/.config/opencode</string>
-    <string name="guest_codex" translatable="false">~/.codex</string>
-    <string name="guest_codex_shared" translatable="false">~/.codex-shared</string>
-    <string name="guest_claude" translatable="false">~/.claude</string>
     <string name="server_t3" translatable="false">Cox</string>
     <string name="server_t3_legacy" translatable="false">T3 Code</string>
     <string name="server_t3_remote" translatable="false">Cox</string>
@@ -141,48 +135,29 @@
     </plurals>
 
     <!-- 共享存储 -->
-    <string name="storage_title">项目与代理文件夹</string>
+    <string name="storage_title">共享项目</string>
     <string name="storage_off">关闭</string>
     <string name="storage_needs_access">需要授权</string>
     <string name="storage_on">开启</string>
-    <string name="storage_folder_name">CoCode/</string>
-    <string name="storage_intro">把项目、OpenCode 设置、Codex 配置和 Claude Code 文件夹放在手机存储的 CoCode/ 里，可以用文件管理器或通过 USB 打开。Claude Code 是完整共享的，包括登录凭据和会话记录。Codex 只共享配置，它的登录信息和会话仍保存在应用内。</string>
+    <string name="storage_projects_path">CoCode/projects/</string>
+    <string name="storage_intro">共享手机中的 CoCode/projects/，即可用文件管理器或通过 USB 打开项目。拥有存储访问权限的其他应用也可以读取这些文件。</string>
     <string name="storage_needs_all_files">CoCode 需要“所有文件访问”权限才能使用此文件夹。你可以在系统设置中开启。</string>
     <string name="storage_needs_legacy">CoCode 需要访问手机存储才能使用此文件夹。</string>
     <string name="allow_access">允许访问</string>
     <string name="storage_others_all_files">拥有“所有文件访问”权限的其他应用可以读取此文件夹。</string>
     <string name="storage_others_legacy">拥有存储访问权限的其他应用可以读取此文件夹。</string>
     <string name="storage_projects_dir">projects/</string>
-    <string name="storage_opencode_dir">opencode/</string>
     <string name="guest_projects">~/projects</string>
     <string name="guest_private_projects">~/projects-private</string>
-    <string name="storage_projects_caption">你的项目</string>
-    <string name="storage_opencode_caption">OpenCode 设置</string>
-    <string name="storage_codex_caption">Codex 配置（config.toml、AGENTS.md、skills、rules、prompts）；登录信息和会话仍在应用内</string>
-    <string name="storage_claude_caption">Claude Code 的全部内容，包括登录凭据（.credentials.json）和会话</string>
-    <string name="storage_public_warning">Claude Code 的登录凭据和会话记录都在这个文件夹里。文件管理器及其他获得存储权限的应用可以读取它们，并用它们登录你的账号。Codex 的登录信息和会话仍保存在应用内。</string>
-    <string name="storage_kept_private">仍保存在应用内：~/.codex（Codex 的登录信息、锁文件和会话）、~/projects-private、~/.claude.json、OpenCode 会话（~/.local/share/opencode）、OpenCode 的服务密码和 node_modules。</string>
-    <string name="storage_on_dialog_title">共享 Claude Code 文件夹和 Codex 配置（包括 Claude 登录凭据）？</string>
-    <string name="storage_on_dialog_intro">手机存储中的这些文件夹会成为共享文件夹：codex/ 只存放从 ~/.codex 链接过去的 Codex 配置；claude/ 就是真正的 ~/.claude。</string>
-    <string name="storage_on_dialog_warning">Claude Code 的文件夹是完整共享的：登录凭据（.credentials.json）、会话和历史记录都保存在那里。Codex 只共享配置文件，它的 auth.json、锁文件和会话仍保存在应用内。文件管理器及其他获得存储权限的应用可以读取、复制 Claude 的数据，并用它登录你的账号。</string>
-    <string name="storage_on_dialog_rest">现有的 Codex 配置和 Claude Code 的设置与登录信息会复制过去一次，应用内的内容不会删除。之后关闭此功能时，不会把改动复制回来。</string>
-    <string name="storage_on_dialog_ack">我了解其他应用可以读取我的 Claude Code 登录凭据和会话</string>
-    <string name="storage_on_dialog_confirm">开启</string>
-    <string name="storage_on_partial">开启 · 仅项目和 OpenCode</string>
-    <string name="storage_public_warning_off">开启后，Claude Code 的登录凭据和会话记录会放在这个文件夹里，Codex 的登录信息和会话仍保存在应用内。文件管理器及其他获得存储权限的应用就能读取 Claude 的数据，并用它登录你的账号。</string>
-    <string name="storage_consent_title">Codex 配置和 Claude Code 还没有共享</string>
-    <string name="storage_consent_body">目前只共享 projects/ 和 opencode/。新版本还可以共享 Codex 配置和完整的 Claude Code 文件夹，包括 Claude 的登录凭据和会话。Codex 的登录信息和会话仍保存在应用内。在你同意之前什么都不会改变。</string>
-    <string name="storage_consent_action">查看并共享</string>
-    <string name="storage_kept_private_partial">仍保存在应用内：~/.codex（Codex 的登录信息、锁文件和会话）、~/.claude、~/projects-private、~/.claude.json、OpenCode 会话（~/.local/share/opencode）、OpenCode 的服务密码和 node_modules。</string>
-    <string name="storage_off_dialog_body_partial">CoCode/ 里的内容都会保留，不会删除，也不会复制回应用内。从下次启动服务器起，项目和 OpenCode 设置重新使用应用内的那份。</string>
-    <string name="storage_unavailable">CoCode 已获得访问权限，但无法在手机存储中创建 CoCode/。请确认存储可用。</string>
+    <string name="storage_kept_private">Agent 设置、登录信息和会话使用应用私有存储，私有工作区位于 ~/projects-private。</string>
+    <string name="storage_unavailable">CoCode 已获得访问权限，但 CoCode/projects/ 不可用。请确认该目录存在且可写。</string>
     <string name="check_again">重新检查</string>
     <string name="storage_caveat">共享存储不支持符号链接和可执行权限位。需要 node_modules 的项目请使用 ~/projects-private。</string>
     <string name="copy_folder_path">复制文件夹路径</string>
     <string name="restart_to_apply">重启服务器以生效</string>
     <string name="restart">重启</string>
-    <string name="storage_off_dialog_title">停止使用共享文件夹？</string>
-    <string name="storage_off_dialog_body">CoCode/ 里的内容都会保留，不会删除，也不会复制回应用内。从下次启动服务器起，Codex 配置的链接会改回应用内的副本，Claude Code 也重新使用应用内的副本。Codex 的登录信息和会话一直都在应用内；Claude 在应用内的副本可能已经过时，可能需要重新登录，较新的 Claude 会话和设置只在 CoCode/ 里。</string>
+    <string name="storage_off_dialog_title">停止共享项目？</string>
+    <string name="storage_off_dialog_body">文件会保留在 CoCode/projects/。下次启动服务器时，~/projects 将打开应用内的私有工作区。</string>
     <string name="turn_off">关闭</string>
     <string name="cant_open_settings">无法打开系统设置</string>
 

@@ -8,7 +8,7 @@ The control-room home screen shows Cox runtime setup, start/stop, failures, Cox 
 
 - `HomeScreen.kt`: `HomeScreen`, `HomeActions`, header and one-shot entrance.
 - `LocalRuntimeCard.kt`: runtime phases, update notice, details, footer toggles and Cox settings shortcuts.
-- `SharedStorageCard.kt`: shared-folder state, permission and consent flows.
+- `SharedStorageCard.kt`: shared-project state, permissions and restart controls.
 - `RemoteServers.kt`: saved remote server list and editor.
 - `ServerOrder.kt`: stable reorder geometry, drag/menu movement and accessibility actions.
 
@@ -18,4 +18,4 @@ State is hoisted; composables receive plain data and `HomeActions`. The root col
 
 Cox model-center and provider-settings shortcuts open their Cox routes in the authenticated local WebView, starting Cox when needed. Agent installation, updates, removal and sign-in are owned by Cox provider settings; there is no CoCode agent picker or persisted selection. Older agent files are preserved in the rootfs and are not listed or changed by CoCode.
 
-Shared storage retains its explicit-consent behavior for project and configuration folders. Remote server records retain their independent encrypted persistence and profile cleanup behavior.
+Shared storage exposes only the projects directory and confirms before switching back to the private workspace. Remote server records retain their independent encrypted persistence and profile cleanup behavior.

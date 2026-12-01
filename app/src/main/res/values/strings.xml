@@ -136,54 +136,29 @@
     </plurals>
 
     <!-- Shared storage -->
-    <string name="storage_title">Projects and agent folders</string>
+    <string name="storage_title">Shared projects</string>
     <string name="storage_off">Off</string>
     <string name="storage_needs_access">Needs access</string>
     <string name="storage_on">On</string>
-    <string name="storage_folder_name">CoCode/</string>
-    <string name="storage_intro">Keep projects, the OpenCode settings, Codex config and the Claude Code folder in CoCode/ on your phone\'s storage, so you can open them with a file manager or over USB. Claude Code is shared in full, including sign-ins and session history. Codex shares only its config; its sign-in and sessions stay inside the app.</string>
+    <string name="storage_projects_path">CoCode/projects/</string>
+    <string name="storage_intro">Share CoCode/projects/ on your phone to open projects with a file manager or over USB. Other apps with storage access can read these files.</string>
     <string name="storage_needs_all_files">CoCode needs all-files access to use this folder. You can turn it on in system settings.</string>
     <string name="storage_needs_legacy">CoCode needs access to your phone\'s storage to use this folder.</string>
     <string name="allow_access">Allow access</string>
     <string name="storage_others_all_files">Other apps with all-files access can read this folder.</string>
     <string name="storage_others_legacy">Other apps with storage access can read this folder.</string>
     <string name="storage_projects_dir">projects/</string>
-    <string name="storage_opencode_dir">opencode/</string>
     <string name="guest_projects">~/projects</string>
     <string name="guest_private_projects">~/projects-private</string>
-    <string name="storage_codex_dir" translatable="false">codex/</string>
-    <string name="storage_claude_dir" translatable="false">claude/</string>
-    <string name="guest_opencode" translatable="false">~/.config/opencode</string>
-    <string name="guest_codex" translatable="false">~/.codex</string>
-    <string name="guest_codex_shared" translatable="false">~/.codex-shared</string>
-    <string name="guest_claude" translatable="false">~/.claude</string>
-    <string name="storage_projects_caption">Your projects</string>
-    <string name="storage_opencode_caption">OpenCode settings</string>
-    <string name="storage_codex_caption">Codex config (config.toml, AGENTS.md, skills, rules, prompts); sign-in and sessions stay inside the app</string>
-    <string name="storage_claude_caption">All of Claude Code, including the sign-in (.credentials.json) and sessions</string>
-    <string name="storage_public_warning">Claude Code sign-ins and session history are in this folder. File managers and other apps with storage access can read them and use your account. Codex sign-ins and sessions stay inside the app.</string>
-    <string name="storage_kept_private">Kept inside the app: ~/.codex (Codex sign-ins, locks and sessions), ~/projects-private, ~/.claude.json, OpenCode sessions (~/.local/share/opencode), OpenCode\'s service password and node_modules.</string>
-    <string name="storage_on_dialog_title">Share the Claude Code folder and Codex config, including Claude sign-ins?</string>
-    <string name="storage_on_dialog_intro">These folders on your phone\'s storage become the shared folders: codex/ holds only Codex config linked from ~/.codex; claude/ is the real ~/.claude.</string>
-    <string name="storage_on_dialog_warning">The Claude Code folder is shared in full: its login credentials (.credentials.json), sessions and history are stored there. Codex shares only config files; its auth.json, locks and sessions stay inside the app. File managers and other apps with storage access can read the Claude data, copy it and use your account.</string>
-    <string name="storage_on_dialog_rest">Your current Codex config and Claude Code settings/sign-ins are copied there once; nothing inside the app is deleted. Turning this off later doesn\'t copy changes back.</string>
-    <string name="storage_on_dialog_ack">I understand that other apps can read my Claude Code sign-ins and sessions</string>
-    <string name="storage_on_dialog_confirm">Turn on</string>
-    <string name="storage_on_partial">On · projects and OpenCode only</string>
-    <string name="storage_public_warning_off">Turning this on puts Claude Code sign-ins and session history in this folder. Codex sign-ins and sessions stay inside the app. File managers and other apps with storage access can then read the Claude data and use your account.</string>
-    <string name="storage_consent_title">Codex config and Claude Code aren\'t shared yet</string>
-    <string name="storage_consent_body">Only projects/ and opencode/ are shared. This version can also share Codex config and the full Claude Code folder, including Claude sign-ins and sessions. Codex sign-ins and sessions stay inside the app. Nothing changes until you agree.</string>
-    <string name="storage_consent_action">Review and share</string>
-    <string name="storage_kept_private_partial">Kept inside the app: ~/.codex (Codex sign-ins, locks and sessions), ~/.claude, ~/projects-private, ~/.claude.json, OpenCode sessions (~/.local/share/opencode), OpenCode\'s service password and node_modules.</string>
-    <string name="storage_off_dialog_body_partial">Your files stay in CoCode/ on your phone\'s storage; nothing there is deleted or copied back. From the next server start, projects and OpenCode settings come from the app again.</string>
-    <string name="storage_unavailable">CoCode has access, but can\'t create CoCode/ on your phone\'s storage. Make sure the storage is available.</string>
+    <string name="storage_kept_private">Agent settings, sign-ins and sessions use the app’s private storage, alongside the private workspace at ~/projects-private.</string>
+    <string name="storage_unavailable">CoCode has access, but CoCode/projects/ is unavailable. Check that the folder exists and is writable.</string>
     <string name="check_again">Check again</string>
     <string name="storage_caveat">Shared storage doesn\'t keep symlinks or executable bits — use ~/projects-private for projects that need node_modules.</string>
     <string name="copy_folder_path">Copy folder path</string>
     <string name="restart_to_apply">Restart the server to apply</string>
     <string name="restart">Restart</string>
-    <string name="storage_off_dialog_title">Stop using the shared folders?</string>
-    <string name="storage_off_dialog_body">Everything stays in CoCode/ on your phone\'s storage; nothing there is deleted or copied back. From the next server start, Codex config links are restored to the in-app copies and Claude Code uses its in-app copy again. Codex sign-ins and sessions were always in the app; Claude\'s in-app copy may be out of date, so you may need to sign in again and newer Claude sessions/settings are only in CoCode/.</string>
+    <string name="storage_off_dialog_title">Stop sharing projects?</string>
+    <string name="storage_off_dialog_body">Your files stay in CoCode/projects/. On the next server start, ~/projects opens the private workspace.</string>
     <string name="turn_off">Turn off</string>
     <string name="cant_open_settings">Couldn\'t open system settings</string>
 

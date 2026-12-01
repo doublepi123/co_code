@@ -29,26 +29,11 @@ CoCode 由 AndChamber（MIT）派生而来，在 Alpine Linux（PRoot，无 root
 | PRoot | 本地编译的 5.1.107.98 |
 | 端口 | Cox 3773（仅回环） |
 
-### 公共目录（可选）
+### 共享项目（可选）
 
-启用并授予存储访问权限后，下列目录会实时映射；需重启服务才能应用映射变更。
+开启**共享项目**并授予 Android 存储访问权限后，`/sdcard/CoCode/projects/` 会映射到 `~/projects`。重启 Cox 后生效。共享开启时，私有工作区位于 `~/projects-private`，需要符号链接或可执行权限的项目可以放在那里。关闭共享后，`~/projects` 会打开私有工作区，公共目录中的项目文件会保留。
 
-| `/sdcard/CoCode/` 下 | 服务内路径 |
-|---|---|
-| `projects/` | `~/projects` |
-| `opencode/` | `~/.config/opencode` |
-| `codex/` | `~/.codex-shared`：Codex 的 `config.toml`、`AGENTS.md`、`skills/`、`rules/`、`prompts/`（从 `~/.codex` 链接过去） |
-| `claude/` | `~/.claude`（整个目录） |
-
-**隐私警告：Claude 的登录凭据、会话和历史记录也会进入公共目录。其他获存储权限的 App 可以读取、复制这些凭据并访问你的账号。开启前必须明确确认此风险。** 配置文件本身也可能包含 API Key，请自行保护。
-
-Codex 只共享配置：它的登录凭据、会话、历史和锁文件始终留在 App 私有的 `~/.codex`。原因是 Android 公共存储不支持 Codex 依赖的 `flock` 文件锁，放在公共目录会导致登录无法保存（`os error 38`）。从旧版完整映射升级时，公共目录里的 Codex 会话和凭据会复制回私有目录，公共副本不会删除，也不再使用，建议手动删除。
-
-首次开启会复制已有文件，不覆盖公共目录里的同名文件、不删除私有原件。关闭后不自动复制回来：改用开启前的私有副本，可能过时；公共目录保留，重新开启可继续使用。共享存储不支持符号链接和可执行权限；需要这些能力的项目请用私有工作区 `~/projects-private`。
-
-从旧版升级且原本已开启共享时，先保持仅项目和 OpenCode 的映射；必须重新确认凭据共享，才会迁移 Codex 和 Claude 目录。迁移保留私有原件，并通过私有快照和恢复记录处理写入中断；不会覆盖已有公共文件，也不会把中断后的不完整副本当成迁移成功。
-
-`~/.claude.json`、OpenCode 的 `~/.local/share/opencode`、服务密码及插件 `node_modules`、两种服务器的数据仍在私有目录。两种服务共享 OpenCode 配置不要求开启公共目录。
+Agent 设置、登录凭据和会话使用应用私有目录。升级后，CoCode 会恢复此前暂存的 Codex 私有配置，并处理旧版单独挂载的 OpenCode 私有文件。原公共目录中的 `opencode/`、`codex/` 和 `claude/` 会保留在原处。在公共目录中单独做的改动也留在那里，其中可能仍有登录凭据或会话历史。
 
 ## 构建
 

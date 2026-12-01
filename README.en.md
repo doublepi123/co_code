@@ -29,26 +29,11 @@ Runtime errors are notified natively; agent notifications from the web UI are no
 | PRoot | locally built 5.1.107.98 |
 | Ports | Cox 3773 (loopback only) |
 
-### Shared folders (optional)
+### Shared projects (optional)
 
-After explicit consent and storage permission, these directories are live-bound. Restart the server to apply binding changes.
+Enable **Shared projects** and grant Android storage access to map `/sdcard/CoCode/projects/` to `~/projects`. Restart Cox to apply changes. While sharing is on, the private workspace is at `~/projects-private`. Use it for projects that need symbolic links or executable permissions. Turning sharing off mounts the private workspace at `~/projects` and leaves the public project files in place.
 
-| Under `/sdcard/CoCode/` | Guest path |
-|---|---|
-| `projects/` | `~/projects` |
-| `opencode/` | `~/.config/opencode` |
-| `codex/` | `~/.codex-shared`: Codex `config.toml`, `AGENTS.md`, `skills/`, `rules/`, `prompts/` (linked from `~/.codex`) |
-| `claude/` | `~/.claude` (entire directory) |
-
-**Privacy warning: Claude login credentials, sessions and history are public too. Other storage-authorized apps can read or copy credentials and access your accounts. Enabling requires acknowledging this risk.** Configuration files may also contain API keys.
-
-Codex shares configuration only: its credentials, sessions, history and lock files always stay in the app-private `~/.codex`, because Android shared storage does not implement the `flock` locks Codex relies on (saving a sign-in there fails with `os error 38`). When upgrading from the earlier full mapping, public Codex sessions and credentials are copied back to private storage; the public copies are kept, no longer used, and should be deleted manually.
-
-First enable copies existing files without overwriting shared files or deleting private originals. Disabling does not copy changes back: the older private copies become visible and may be stale. Public data remains; re-enable to use it again. Shared storage cannot preserve symbolic links or executable permissions; use `~/projects-private` for projects needing them.
-
-Upgrading with sharing already enabled preserves the older projects/OpenCode-only mappings until the new credential-sharing warning is acknowledged. Migration retains private originals and uses private snapshots and recovery records for interrupted writes. Existing public files are not replaced, and incomplete copies are not silently accepted as successful migrations.
-
-`~/.claude.json`, OpenCode's `~/.local/share/opencode`, service secrets, plugin `node_modules`, and both servers' data remain private. Sharing OpenCode configuration between the two servers does not require public storage.
+Agent settings, credentials and sessions use the app's private home. On upgrade, CoCode restores any stashed Codex configuration and retires the old OpenCode private binds. The old public `opencode/`, `codex/` and `claude/` folders remain in place. Changes made only in those folders stay there, and the folders may still contain credentials or session history.
 
 ## Build
 
