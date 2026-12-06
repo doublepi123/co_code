@@ -1,6 +1,8 @@
 package io.cocode.app.runtime
 
 import android.content.Context
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.os.Build
 import android.os.Process
 import android.util.Log
@@ -133,10 +135,31 @@ class CoxNpmRuntimeDeviceTest {
             server.stop()
             Log.i(TAG, "FAILED_UPDATE_ROLLBACK_OK")
 
+            val staleSocket = File(installed.rootfs, "tmp/socket").apply {
+                parentFile?.mkdirs()
+                delete()
+            }
+            LocalSocket().use { socket ->
+                socket.bind(LocalSocketAddress(staleSocket.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+            }
+            assertTrue(
+                Files.readAttributes(
+                    staleSocket.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes::class.java,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS,
+                ).isOther,
+            )
+
             val updated = installer.update(report, PackageVersions(t3 = version))
             assertEquals(version, updated.metadata.t3Version)
             assertTrue(InstalledComponents.isCoxNpmInstall(updated.rootfs))
             assertFalse(File(updated.rootfs, "opt/t3").exists())
+            assertFalse(
+                Files.exists(
+                    File(updated.rootfs, "tmp/socket").toPath(),
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS,
+                ),
+            )
             assertEquals("USER_DATA_PRESERVED", marker.readText())
             assertFalse(paths.staging.exists())
             assertFalse(paths.rollback.exists())

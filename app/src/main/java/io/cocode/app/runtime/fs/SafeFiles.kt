@@ -206,9 +206,11 @@ fun copyTreeNoFollow(
 
 /**
  * Copies [source] to [destination] (which must not exist) for a later swap, failing on any entry that
- * cannot be copied: unlike [copyTreeNoFollow], nothing is skipped silently. Symlinks are recreated with
- * their own target text and never followed. Regular files and directories keep their permission bits.
- * A directory's mode is applied after its contents are copied, so a read-only directory still gets them.
+ * cannot be copied: unlike [copyTreeNoFollow], nothing is skipped silently except non-portable
+ * runtime special files (`isOther`, e.g. Unix domain sockets, FIFOs, or device nodes left behind in
+ * `/tmp` or `/run` by guest processes). Symlinks are recreated with their own target text and never
+ * followed. Regular files and directories keep their permission bits. A directory's mode is applied
+ * after its contents are copied, so a read-only directory still gets them.
  *
  * A directory without an owner read bit (PRoot bind-mount points come out of the rootfs tarball with
  * mode 000) cannot be listed, so it is recreated empty with its mode. A readable directory that fails
@@ -237,6 +239,9 @@ private fun copyNodeStrict(
             Files.copy(from, to, LinkOption.NOFOLLOW_LINKS)
             Files.setPosixFilePermissions(to, Files.getPosixFilePermissions(from, LinkOption.NOFOLLOW_LINKS))
         }
+        // Runtime special files (Unix sockets, FIFOs, device nodes left in guest /tmp or /run)
+        // cannot be copied into staging and are recreated by processes when needed.
+        attributes.isOther -> Unit
         else -> throw IOException("Unsupported file type: ${from.fileName}")
     }
 }

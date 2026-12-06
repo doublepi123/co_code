@@ -247,4 +247,52 @@ class SafeFilesTest {
         assertTrue(error is IllegalArgumentException)
         assertEquals(0, destination.list()?.size ?: 0)
     }
+
+    @Test
+    fun `copyTreeStrict skips Unix domain sockets and copies surrounding files`() {
+        val source = temporaryFolder.newFolder("env-socket").apply {
+            resolve("rootfs/tmp").mkdirs()
+            resolve("rootfs/tmp/keep.txt").writeText("keep")
+        }
+        val socketFile = source.resolve("rootfs/tmp/socket")
+        val process =
+            ProcessBuilder(
+                "python3",
+                "-c",
+                "import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()",
+                socketFile.absolutePath,
+            ).start()
+        assumeTrue("python3 unix socket creation unavailable", process.waitFor() == 0)
+        val socketPath = socketFile.toPath()
+        val attrs =
+            Files.readAttributes(
+                socketPath,
+                java.nio.file.attribute.BasicFileAttributes::class.java,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            )
+        assertTrue(attrs.isOther)
+
+        val destination = temporaryFolder.root.resolve("copy-socket")
+        copyTreeStrict(source, destination)
+
+        assertEquals("keep", destination.resolve("rootfs/tmp/keep.txt").readText())
+        assertFalse(Files.exists(destination.resolve("rootfs/tmp/socket").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun `copyTreeStrict skips named pipes and copies surrounding files`() {
+        val source = temporaryFolder.newFolder("env-fifo").apply {
+            resolve("rootfs/tmp").mkdirs()
+            resolve("rootfs/tmp/keep.txt").writeText("keep")
+        }
+        val fifo = source.resolve("rootfs/tmp/pipe")
+        val process = ProcessBuilder("mkfifo", fifo.absolutePath).start()
+        assumeTrue("mkfifo unavailable", process.waitFor() == 0)
+
+        val destination = temporaryFolder.root.resolve("copy-fifo")
+        copyTreeStrict(source, destination)
+
+        assertEquals("keep", destination.resolve("rootfs/tmp/keep.txt").readText())
+        assertFalse(Files.exists(destination.resolve("rootfs/tmp/pipe").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+    }
 }
