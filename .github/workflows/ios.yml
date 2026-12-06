@@ -361,17 +361,29 @@ jobs:
           # release an earlier attempt created by uploading its assets again.
           for attempt in 1 2 3 4 5; do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}" && exit 0
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}" && published=1 && break
             elif gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $prerelease \
                 --title "CoCode iOS $VERSION ($BUILD)" \
                 --notes "Unsigned CoCode iOS build. Sign CoCode-unsigned.ipa before installing. On first launch CoCode downloads the Linux image named in CoCodeGuest.json and verifies it. The image and Cox update separately from the app; Cox installs and updates the agents." \
                 "${assets[@]}"; then
-              exit 0
+              published=1 && break
             fi
             echo "Release attempt $attempt failed; retrying"
             sleep $(( attempt * 20 ))
           done
-          exit 1
+          test "${published:-0}" = 1
+          if [[ "$TAG" == ios-v* && "$TAG" != ios-v0.* ]]; then
+            if gh release view cocode-ios-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release edit cocode-ios-latest --repo "$GITHUB_REPOSITORY" \
+                --notes "Rolling direct-download alias for the latest CoCode iOS experimental build ($TAG)."
+              gh release upload cocode-ios-latest --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+            else
+              gh release create cocode-ios-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+                --title "CoCode iOS — latest experimental" \
+                --notes "Rolling direct-download alias for the latest CoCode iOS experimental build ($TAG)." \
+                "${assets[@]}"
+            fi
+          fi
       - name: Verify the image downloads without credentials
         working-directory: release
         run: |

@@ -138,6 +138,9 @@ jobs:
           printf '%s  CoCode-%s.apk\n' "$(cat "$RUNNER_TEMP/apk.sha")" "$VERSION_NAME" \
             > "$RUNNER_TEMP/CoCode-$VERSION_NAME.apk.sha256"
           cp "$RUNNER_TEMP/CoCode-$VERSION_NAME.apk.sha256" "app/build/outputs/apk/release/"
+          cp "$apk" "app/build/outputs/apk/release/CoCode.apk"
+          printf '%s  CoCode.apk\n' "$(cat "$RUNNER_TEMP/apk.sha")" \
+            > "app/build/outputs/apk/release/CoCode.apk.sha256"
 
       - name: Choose release notes
         run: |
@@ -164,4 +167,6 @@ jobs:
           files: |
             app/build/outputs/apk/release/CoCode-${{ env.VERSION_NAME }}.apk
             app/build/outputs/apk/release/CoCode-${{ env.VERSION_NAME }}.apk.sha256
+            app/build/outputs/apk/release/CoCode.apk
+            app/build/outputs/apk/release/CoCode.apk.sha256
             NOTICE
