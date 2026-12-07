@@ -21,6 +21,17 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+
     <application
         android:name=".CoCodeApplication"
         android:allowBackup="false"
@@ -55,5 +66,17 @@
                 android:value="Keeps the on-device Cox web server running while the app is in the background." />
         </service>
 
+        <service
+            android:name=".accessibility.CoCodeAccessibilityService"
+            android:exported="true"
+            android:label="@string/android_bridge_title"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cocode_accessibility_service" />
+        </service>
     </application>
 </manifest>

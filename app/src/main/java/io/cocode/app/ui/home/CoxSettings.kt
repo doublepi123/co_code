@@ -6,6 +6,7 @@ import io.cocode.app.runtime.install.RuntimeEnvironmentInstaller
 internal enum class CoxSettingsPage(val path: String) {
     Models("/settings/model-services"),
     Agents("/settings/providers"),
+    Tools("/settings/tools"),
 }
 
 /** Model services first shipped in Cox 0.1.21; legacy T3 bundles do not have that route. */

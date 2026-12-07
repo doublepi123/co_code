@@ -312,7 +312,8 @@ internal fun CoCodeApp(
                     // Re-read at launch time: the frame-one values may have been overtaken by the
                     // watcher below (e.g. the user opened a server and went Home).
                     when (val choice = resumeTarget(uiPrefs.lastTargetId, remotes.servers.value.mapTo(HashSet()) { it.id })) {
-                        is ResumeTarget.Remote ->
+                        is ResumeTarget.Remote -> {
+                            io.cocode.app.accessibility.AndroidBridge.revoke()
                             openRemoteOnLaunch(
                                 nav = nav,
                                 lifecycle = lifecycle,
@@ -320,6 +321,7 @@ internal fun CoCodeApp(
                                 covered = stage != LaunchStage.Done,
                                 onOpening = { stage = LaunchStage.Opening },
                             )
+                        }
                         is ResumeTarget.Local ->
                             openLocalOnLaunch(
                                 remembered = choice.kind,
@@ -416,7 +418,10 @@ internal fun CoCodeApp(
                                     },
                                     onOpenRemote = { server ->
                                         // A server being removed has no profile to open any more.
-                                        if (server.id !in pendingRemovalIds) nav.openIfResumed(entry, Routes.web(server.id))
+                                        if (server.id !in pendingRemovalIds) {
+                                            io.cocode.app.accessibility.AndroidBridge.revoke()
+                                            nav.openIfResumed(entry, Routes.web(server.id))
+                                        }
                                     },
                                     onSaveRemote = { server ->
                                         if (server.id !in pendingRemovalIds) remotes.upsert(server)

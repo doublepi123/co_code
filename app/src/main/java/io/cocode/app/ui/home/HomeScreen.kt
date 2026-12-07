@@ -211,6 +211,13 @@ internal fun HomeScreen(
                         }
                     }
 
+                    if (!LocalInspectionMode.current && state.allowsSharedStorage()) {
+                        AndroidBridgeCard(
+                            onOpenTools = { actions.onOpenCoxSettings(CoxSettingsPage.Tools) },
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+
                     SectionHeader(
                         text = stringResource(R.string.section_servers),
                         modifier =

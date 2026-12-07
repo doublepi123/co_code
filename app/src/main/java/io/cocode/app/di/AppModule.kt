@@ -152,6 +152,14 @@ val appModule =
                     },
                     bindsForStart = { storage.prepareForStart() },
                     onStarted = { binds -> storage.recordStarted(binds) },
+                    runtimeToolBinds = {
+                        runCatching { io.cocode.app.accessibility.AndroidBridge.start(context) }
+                            .getOrElse {
+                                Log.w("CoCodeRuntime", "Optional Android accessibility bridge unavailable")
+                                emptyList()
+                            }
+                    },
+                    stopRuntimeTools = io.cocode.app.accessibility.AndroidBridge::stop,
                     onStopped = { storage.recordStopped() },
                 )
             }

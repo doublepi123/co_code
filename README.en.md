@@ -18,6 +18,8 @@ CoCode is derived from AndChamber (MIT) and runs **Cox** in an Alpine Linux envi
 
 Runtime errors are notified natively; agent notifications from the web UI are not implemented yet.
 
+Android optionally exposes an [accessibility bridge](docs/android-accessibility-bridge.md) for the on-device Cox only, with no grant by default.
+
 ### Runtime composition
 
 | Component | Version / source |

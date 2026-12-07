@@ -69,6 +69,7 @@ have no native notification bridge; agent notifications are not implemented yet.
 | `…/app/runtime/network/` | Lifecycle-bound network observation and atomic guest `/etc/resolv.conf` updates from active-network DNS | [View Map](app/src/main/java/io/cocode/app/runtime/network/codemap.md) |
 | `…/app/runtime/manifest/` | Reads and validates `runtime-manifest.json` (rootfs pins, Cox release, agents, port) | [View Map](app/src/main/java/io/cocode/app/runtime/manifest/codemap.md) |
 | `…/app/service/` | `RuntimeService` foreground service: status notification, operation dispatch, wake lock, lifetime policy | [View Map](app/src/main/java/io/cocode/app/service/codemap.md) |
+| `…/app/accessibility/` | Native opt-in, single-app bridge to the local Cox MCP adapter | [View Map](app/src/main/java/io/cocode/app/accessibility/codemap.md) |
 | `…/app/notify/` | Runtime error notifications (`RuntimeErrorWatch` + `RuntimeAlertNotifier`, one "Errors" channel); no agent-event bridge | [View Map](app/src/main/java/io/cocode/app/notify/codemap.md) |
 | `…/app/data/` | Profile-bound authentication, controlled HTTP downloads and encrypted remote server persistence | [View Map](app/src/main/java/io/cocode/app/data/codemap.md) |
 | `…/app/di/` | Koin composition root (`appModule`) | [View Map](app/src/main/java/io/cocode/app/di/codemap.md) |

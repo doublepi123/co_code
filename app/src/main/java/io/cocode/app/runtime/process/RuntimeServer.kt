@@ -73,6 +73,9 @@ class ProotRuntimeServer(
     private val onStarted: (io.cocode.app.runtime.storage.GuestBinds) -> Unit = {},
     /** Told when the server stops, so nothing is marked as needing a restart. */
     private val onStopped: () -> Unit = {},
+    /** Optional native-tool assets, made visible only to the local Cox guest. */
+    private val runtimeToolBinds: () -> List<String> = { emptyList() },
+    private val stopRuntimeTools: () -> Unit = {},
     private val wakeCoordinator: RuntimeWakeCoordinator = RuntimeWakeCoordinator {},
     /** Spawns the guest command. Injected so tests can stand in a fake child process. */
     private val spawn: (command: List<String>, env: Map<String, String>, dir: File) -> Process = { command, env, dir ->
@@ -156,7 +159,7 @@ class ProotRuntimeServer(
                 proot = resolved.proot,
                 rootfs = runtime.rootfs,
                 binds = binds,
-                extraBinds = emptyList(),
+                extraBinds = if (coxBundle) runtimeToolBinds() else emptyList(),
                 kind = kind,
             )
         val env =
@@ -183,6 +186,7 @@ class ProotRuntimeServer(
                 spawn(command, env, paths.root)
             } catch (error: Throwable) {
                 wakeCoordinator.launchStopped(id)
+                stopRuntimeTools()
                 throw error
             }
         synchronized(lock) { process = started }
@@ -216,7 +220,8 @@ class ProotRuntimeServer(
                 readyId = null
                 process.also { process = null } to launchId
             }
-        // Stop the DNS monitor first, so no network refresh can write after the server is torn down.
+        stopRuntimeTools()
+        // Stop the DNS monitor before process teardown, so no network refresh can write after the server is torn down.
         // It is idempotent, and a failed start (waitUntilReady throws) also comes through here.
         runCatching { dnsMonitor.stop() }
         // Owned-only: our handle's tree plus every runtime PRoot tree we can prove is ours. Uses the
@@ -269,7 +274,10 @@ class ProotRuntimeServer(
                 if (process.isAlive) wakeCoordinator.stdoutClosed(launch) else wakeCoordinator.launchStopped(launch)
                 // Only this launch's own death drops trust; a previous pump never clears the next launch.
                 synchronized(lock) {
-                    if (this.process === process && launchId == launch) readyId = null
+                    if (this.process === process && launchId == launch) {
+                        readyId = null
+                        if (!process.isAlive) stopRuntimeTools()
+                    }
                 }
             }
         }, "${kind.id}-output").apply { isDaemon = true; start() }

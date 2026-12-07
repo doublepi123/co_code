@@ -312,4 +312,15 @@
     <string name="cox_settings_setup_hint">请先安装 Cox。安装或维护完成后即可打开设置。</string>
 
     <string name="cox_settings_update_hint">请在“详情”中检查更新，将 Cox 更新至 0.1.21 或更新版本以使用模型中心。提供商设置仍可使用。</string>
+    <string name="android_bridge_title">CoCode Android 无障碍桥</string>
+    <string name="android_bridge_disclosure">默认关闭。授权后，本机 Cox 的 Agent 可在 10 分钟内读取一个应用的可见标签、点击或滚动。模型服务商可能收到这些标签。请只对可信 Agent 和非敏感应用授权。</string>
+    <string name="android_bridge_active">已授权：%1$s</string>
+    <string name="android_bridge_permission">打开 Android 无障碍设置</string>
+    <string name="android_bridge_choose">选择要授权的应用</string>
+    <string name="android_bridge_stop">立即撤销授权</string>
+    <string name="android_bridge_runtime_required">启动本机 Cox 后才能使用无障碍桥。</string>
+    <string name="android_bridge_empty">没有可授权的应用。系统应用和桌面启动器不在授权范围内。</string>
+    <string name="android_bridge_confirm">允许本机 Cox 的 Agent 在 10 分钟内读取 %1$s（%2$s）的可见标签、点击或滚动吗？无障碍桥不能切换应用。</string>
+    <string name="android_bridge_grant">授权 10 分钟</string>
+    <string name="android_bridge_open_tools">打开本机 Cox MCP 设置</string>
 </resources>
