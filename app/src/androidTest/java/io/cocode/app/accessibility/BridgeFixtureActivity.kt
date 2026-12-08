@@ -30,6 +30,8 @@ class BridgeFixtureActivity : Activity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
+            // A plain light screen, so the overlay test can tell its dark pill apart in screenshots.
+            setBackgroundColor(android.graphics.Color.WHITE)
             isFocusableInTouchMode = true
             val result = TextView(context).apply { text = "Bridge fixture clicks 0" }
             addView(result)

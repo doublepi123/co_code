@@ -24,6 +24,21 @@ The card's **Let local agents control this phone** switch (on by default, rememb
 
 Node actions take the node id from an inspection and optionally its snapshot token (the latest inspection otherwise; the last eight are kept). A snapshot stays usable for any number of actions. Before acting, CoCode finds the node again and checks it is still the same element (class, resource id and, except for inputs, its text); if the screen changed underneath, the action fails with `node_changed_inspect_again` instead of hitting something else. Calls from one MCP client run one at a time, in order. Every action that changes the screen (node actions, taps, swipes, global actions, launches) answers only after the UI has settled: no accessibility event for 300 ms, at most 2 s (4 s for an app to come to the front), so the next inspection sees the result.
 
+## Seeing what the agent does
+
+While an agent controls the phone, a small status pill appears near the top of the screen (turn it off with **Show the phone-control overlay** on the card):
+
+- **Operating** (blue): the action running right now, such as "Tapping “Send”", with the step number. The tapped element is outlined, a coordinate tap shows a ripple, and the screen edges are tinted while the phone is being controlled.
+- **Thinking** (purple): between actions, with a timer. With Cox 0.2.76 or newer it shows another tool the run is using, such as "Running Bash".
+- **Needs you** (amber, Cox 0.2.76+): the run waits for an approval, an answer or a secret. Tap the pill to open the conversation.
+- **Done**, **Failed** or **Stopped**, then the pill fades after five seconds. Without Cox's run state, 30 seconds without actions show **Probably finished**.
+
+Tap the pill to expand it: recent steps, the agent's latest message, **Stop** and **Open conversation**. Drag it anywhere; the position is remembered. **Stop** refuses every further bridge call with `stopped_by_user` and, with Cox 0.2.76+, interrupts the conversation's run; without Cox's run state the refusal lasts until the agent has made no call for 10 seconds.
+
+The overlay hides while CoCode itself is in front. It is an accessibility overlay of the same service, so it needs no extra permission, and the agent never sees it: `android_inspect` leaves it out, screenshots are taken with it hidden, and injected taps and swipes pass through it to the app underneath.
+
+Cox learns which conversation controls the phone from its own tool calls. CoCode starts Cox with `COCODE_ANDROID_BRIDGE_ADDRESS_FILE`; Cox connects to the same private socket, sends `{"op":"cox_link","version":1}`, then one line per change of such a thread (`{"type":"thread","threadId","title","path","state":"running|waiting|completed|failed|interrupted","tool","message"}`). CoCode answers `{"ok":true,"version":1}` and sends `{"type":"stop","threadId"}` when you press Stop.
+
 ## What stays protected
 
 - The bridge only works while you keep the Android accessibility service enabled.
@@ -39,11 +54,12 @@ The design takes inspiration from [AndCode v1.2.42](https://github.com/yuga-hash
 ## Verification
 
 - `node --test scripts/tests/android_accessibility_mcp.test.cjs` checks the MCP adapter; Linux hosts additionally test the abstract socket transport.
-- `./gradlew :app:testDebugUnitTest` covers the native framing and the Cox settings registration.
+- `./gradlew :app:testDebugUnitTest` covers the native framing, the Cox settings registration and the overlay's phase and stop rules (`ControlSessionTest`).
 - The instrumented bridge check runs on a fresh emulator with a test-only APK ID. It turns the service off and on, launches apps (including system Settings), clicks twice from one snapshot, detects a changed node, types into an input, taps by coordinates (each read once right after the action, with the fixture updating 150 ms late), reports a launch the system does not keep in front, takes a screenshot, goes home, inspects every window, and checks the CoCode switch:
 ```sh
 ./gradlew :app:connectedDebugAndroidTest -Pcocode.testApplicationId=io.cocode.bridge.qa \
   -Pandroid.testInstrumentationRunnerArguments.runAndroidBridge=true \
-  -Pandroid.testInstrumentationRunnerArguments.class=io.cocode.app.accessibility.AndroidBridgeDeviceTest
+  -Pandroid.testInstrumentationRunnerArguments.class=io.cocode.app.accessibility.AndroidBridgeDeviceTest,io.cocode.app.accessibility.BridgeOverlayDeviceTest
 ```
+`BridgeOverlayDeviceTest` checks the overlay on the same emulator: operating and thinking phases, no overlay window in `android_inspect`, a dark pill in the system screenshot but not in the agent's, an injected tap passing through the pill while a user tap expands it, no longer settling with the overlay than without, Cox link states, Stop (the stop line reaches the fake Cox and calls are refused until the run ends) and hiding while CoCode is in front. It keeps a screenshot of each state in `/data/local/tmp/overlay-qa/` on the emulator.
 The test temporarily changes accessibility settings on the selected emulator and restores them at the end. Do not use it on a personal device.

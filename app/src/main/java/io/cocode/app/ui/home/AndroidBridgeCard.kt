@@ -76,6 +76,30 @@ internal fun AndroidBridgeCard(onOpenTools: () -> Unit, modifier: Modifier = Mod
                     Spacer(Modifier.width(12.dp))
                     Switch(checked = state.enabled, onCheckedChange = null)
                 }
+                Row(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .toggleable(
+                            value = state.overlay,
+                            role = Role.Switch,
+                            onValueChange = { AndroidBridge.setOverlayEnabled(context, it) },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.android_bridge_overlay),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = state.overlay, onCheckedChange = null)
+                }
+                Text(
+                    stringResource(R.string.android_bridge_overlay_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
                 Text(
                     stringResource(
                         if (state.runtime) R.string.android_bridge_ready else R.string.android_bridge_runtime_required,

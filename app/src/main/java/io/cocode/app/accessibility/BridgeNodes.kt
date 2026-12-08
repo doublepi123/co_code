@@ -70,7 +70,13 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
             .put("nodes", nodes).put("truncated", truncated)
     }
 
-    fun act(token: String?, id: Int, action: String, text: String?): JSONObject {
+    fun act(
+        token: String?,
+        id: Int,
+        action: String,
+        text: String?,
+        onTarget: (AccessibilityNodeInfo) -> Unit = {},
+    ): JSONObject {
         val snapshot = (if (token == null) latest else snapshots[token]) ?: return bridgeError("inspect_first")
         val target = snapshot.targets.getOrNull(id) ?: return bridgeError("invalid_node")
         val root = roots(true).let { all ->
@@ -84,13 +90,14 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
                 return child.useNode { walk(child, depth + 1) }
             }
             if (!node.refresh() || identity(node) != target.identity) return bridgeError("node_changed_inspect_again")
+            onTarget(node)
             return perform(node, action, text)
         }
         return root.useNode { walk(root, 0) }
     }
 
     private fun describe(node: AccessibilityNodeInfo): JSONObject? {
-        val hidden = node.isPassword || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+        val hidden = node.isRedacted()
         val text = if (hidden) "" else node.text?.toString().orEmpty()
         val description = if (hidden) "" else node.contentDescription?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
@@ -154,6 +161,18 @@ internal fun perform(node: AccessibilityNodeInfo, action: String, text: String?)
         null
     }
     return if (node.performAction(id, arguments)) JSONObject().put("ok", true) else bridgeError("action_rejected")
+}
+
+internal fun AccessibilityNodeInfo.isRedacted(): Boolean =
+    isPassword || (Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive)
+
+/** What the overlay may call a node: its visible words, never those of a password or sensitive field. */
+internal fun AccessibilityNodeInfo.overlayName(): String? {
+    if (isRedacted()) return null
+    val words = listOf(text, contentDescription, hintText).firstNotNullOfOrNull { value ->
+        value?.toString()?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+    } ?: return null
+    return if (words.length > 24) words.take(23) + "…" else words
 }
 
 @Suppress("DEPRECATION")

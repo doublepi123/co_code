@@ -1,5 +1,6 @@
 package io.cocode.app.runtime.process
 
+import io.cocode.app.accessibility.BRIDGE_ADDRESS_GUEST_FILE
 import io.cocode.app.runtime.ServerKind
 import io.cocode.app.runtime.install.InstalledComponents
 import io.cocode.app.runtime.storage.GuestBinds
@@ -144,6 +145,8 @@ object ProotCommands {
                         if (wakeNonce != null) put(RuntimeWakeCoordinator.ENV_NONCE, wakeNonce)
                         // CoCode installs and updates Cox itself, so Cox hides its own update check.
                         put("COX_UPDATES_MANAGED_BY", "CoCode")
+                        // Cox links to the phone-control overlay through the accessibility bridge.
+                        put("COCODE_ANDROID_BRIDGE_ADDRESS_FILE", BRIDGE_ADDRESS_GUEST_FILE)
                     } else {
                         put("T3CODE_HOME", T3_HOME)
                     }

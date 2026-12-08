@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -49,6 +50,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.cocode.app.R
+import io.cocode.app.accessibility.ACTION_OPEN_CONVERSATION
+import io.cocode.app.accessibility.EXTRA_CONVERSATION_PATH
+import io.cocode.app.accessibility.isConversationPath
 import io.cocode.app.data.canonicalWebOrigin
 import io.cocode.app.data.WebProfileRemovalResult
 import io.cocode.app.runtime.FailurePhase
@@ -305,6 +309,30 @@ internal fun CoCodeApp(
             val route = nav.currentBackStackEntry?.destination?.route
             if (route != Routes.WEB && stage == LaunchStage.Done) launchPending = true
         }
+        // A local Cox page (a settings shortcut, or the conversation the phone-control overlay
+        // opens): loaded in the pooled local page when it is in front, otherwise opened fresh.
+        val openLocalPath: (String) -> Unit = { path ->
+            val kind = ServerKind.T3
+            val id = kind.localTargetId
+            val origin = canonicalWebOrigin("http://127.0.0.1:${kind.port}")!!
+            uiPrefs.setPage(id, path, origin)
+            val front = nav.currentBackStackEntry
+            val onLocalPage = front?.destination?.route == Routes.WEB && front.arguments?.getString(Routes.ARG_TARGET) == id
+            if (onLocalPage) pool.peek(id)?.navigateWithinSession(origin + path) else pool.discard(id)
+            if (runtime.state.value !is RuntimeState.Running && runtime.state.value !is RuntimeState.Starting) {
+                local.start()
+            }
+            if (!onLocalPage) nav.navigate(Routes.web(id)) { launchSingleTop = true }
+        }
+        var conversationPath by rememberSaveable { mutableStateOf<String?>(null) }
+        ConversationIntentEffect { conversationPath = it }
+        LaunchedEffect(conversationPath, stage) {
+            val path = conversationPath ?: return@LaunchedEffect
+            if (stage != LaunchStage.Done) return@LaunchedEffect
+            lifecycle.withResumed {}
+            conversationPath = null
+            openLocalPath(path)
+        }
         LaunchedEffect(launchPending) {
             if (!launchPending) return@LaunchedEffect
             if (wantsOpen()) {
@@ -471,18 +499,7 @@ internal fun CoCodeApp(
                                     onCheckForUpdates = local::checkForUpdates,
                                     onDismissUpdateFailure = local::dismissUpdateFailure,
                                     onOpenCoxSettings = { page ->
-                                        if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                            val kind = ServerKind.T3
-                                            val id = kind.localTargetId
-                                            val origin = canonicalWebOrigin("http://127.0.0.1:${kind.port}")!!
-                                            uiPrefs.setPage(id, page.path, origin)
-                                            // A shortcut must replace a pooled chat page too.
-                                            pool.discard(id)
-                                            if (runtime.state.value !is RuntimeState.Running && runtime.state.value !is RuntimeState.Starting) {
-                                                local.start()
-                                            }
-                                            nav.openIfResumed(entry, Routes.web(id))
-                                        }
+                                        if (entry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) openLocalPath(page.path)
                                     },
                                 )
                             }
@@ -691,6 +708,30 @@ private fun LauncherIntentEffect(onLauncherTap: () -> Unit) {
     val current by rememberUpdatedState(onLauncherTap)
     DisposableEffect(activity) {
         val listener = Consumer<Intent> { intent -> if (intent.isLauncherLaunch()) current() }
+        activity.addOnNewIntentListener(listener)
+        onDispose { activity.removeOnNewIntentListener(listener) }
+    }
+}
+
+/**
+ * Calls [onPath] with the conversation the phone-control overlay asked to open: once for the intent
+ * that created the activity, then for every new one. Only a Cox conversation route is accepted.
+ */
+@Composable
+private fun ConversationIntentEffect(onPath: (String) -> Unit) {
+    val activity = LocalContext.current.findActivity() as? ComponentActivity ?: return
+    val current by rememberUpdatedState(onPath)
+    var initialHandled by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(activity) {
+        fun handle(intent: Intent?) {
+            if (intent?.action != ACTION_OPEN_CONVERSATION) return
+            intent.getStringExtra(EXTRA_CONVERSATION_PATH)?.takeIf(::isConversationPath)?.let(current)
+        }
+        if (!initialHandled) {
+            initialHandled = true
+            handle(activity.intent)
+        }
+        val listener = Consumer<Intent> { handle(it) }
         activity.addOnNewIntentListener(listener)
         onDispose { activity.removeOnNewIntentListener(listener) }
     }

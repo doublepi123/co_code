@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import io.cocode.app.accessibility.AndroidBridge
 import io.cocode.app.runtime.LocalRuntimeController
 import io.cocode.app.runtime.RemoteServerStore
 import io.cocode.app.runtime.SharedStorageController
@@ -35,5 +36,16 @@ class MainActivity : ComponentActivity() {
                 storage = get<SharedStorageController>(),
             )
         }
+    }
+
+    // The phone-control overlay stays out of the way while CoCode itself is in front.
+    override fun onResume() {
+        super.onResume()
+        AndroidBridge.setAppForeground(true)
+    }
+
+    override fun onPause() {
+        AndroidBridge.setAppForeground(false)
+        super.onPause()
     }
 }

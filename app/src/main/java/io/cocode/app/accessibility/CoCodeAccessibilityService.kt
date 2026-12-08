@@ -6,15 +6,20 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Region
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
+import android.view.Choreographer
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
+import io.cocode.app.MainActivity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,6 +34,14 @@ private const val LAUNCH_BLOCKED_DETAIL =
     "Android did not bring the app to the front. Some systems block apps from opening other apps while in the " +
         "background (for example MIUI/HyperOS \"Display pop-up windows while running in the background\"): allow it " +
         "for CoCode in App info, or go home and tap the app icon."
+private const val STOPPED_DETAIL =
+    "The user stopped phone control from the CoCode overlay. End your turn now and do not call Android tools again."
+/** A tap held at least this long is shown as a long press. */
+private const val LONG_PRESS_MS = 400L
+private const val OVERLAY_TICK_MS = 1_000L
+private const val UNTOUCHABLE_WAIT_MS = 500L
+internal const val ACTION_OPEN_CONVERSATION = "io.cocode.app.action.OPEN_CONVERSATION"
+internal const val EXTRA_CONVERSATION_PATH = "io.cocode.app.extra.CONVERSATION_PATH"
 
 class CoCodeAccessibilityService : AccessibilityService() {
     private val nodes = BridgeNodes { allWindows -> roots(allWindows) }
@@ -37,14 +50,24 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private var lastEventAt = 0L
     /** Launches waiting for their app to become the active window; each returns true once finished. */
     private val launchWatchers = mutableListOf<() -> Boolean>()
+    private val tracker = ControlTracker()
+    private var overlay: BridgeOverlay? = null
+    /** Windows of our own overlay; their events are not the screen reacting to an action. */
+    private val overlayWindows = LinkedHashSet<Int>()
+    private val ticker = Runnable { showControl() }
+
+    internal val overlayForTest: BridgeOverlay? get() = overlay
+    internal val sessionForTest: ControlSession? get() = tracker.session
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         encoder = Executors.newSingleThreadExecutor()
+        overlay = BridgeOverlay(this, onStop = ::stopControl, onOpen = ::openConversation)
         AndroidBridge.bind(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null && isOwnOverlay(event.windowId)) return
         lastEventAt = SystemClock.uptimeMillis()
         launchWatchers.removeAll { it() }
     }
@@ -54,29 +77,62 @@ class CoCodeAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         AndroidBridge.unbind(this)
         nodes.clear()
+        closeOverlay()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         AndroidBridge.unbind(this)
+        closeOverlay()
         if (::encoder.isInitialized) encoder.shutdownNow()
         super.onDestroy()
     }
 
+    private fun closeOverlay() {
+        main.removeCallbacks(ticker)
+        overlay?.destroy()
+        overlay = null
+    }
+
     internal fun handle(request: JSONObject, done: (JSONObject) -> Unit) {
+        val label = initialLabel(request) ?: return done(bridgeError("unknown_operation"))
+        if (!tracker.admit(SystemClock.uptimeMillis())) return done(bridgeError("stopped_by_user", STOPPED_DETAIL))
+        tracker.opStarted(label, SystemClock.uptimeMillis())
+        showControl()
+        var finished = false
+        val finish: (JSONObject) -> Unit = { result ->
+            if (!finished) {
+                finished = true
+                tracker.opFinished(SystemClock.uptimeMillis())
+                showControl()
+                done(result)
+            }
+        }
+        runCatching { run(request, finish) }.onFailure { finish(bridgeError("operation_failed", it.message)) }
+    }
+
+    private fun run(request: JSONObject, done: (JSONObject) -> Unit) {
         when (request.optString("op")) {
             "inspect" -> done(nodes.inspect(request.optBoolean("all_windows")))
             "node" -> settle(nodeAction(request), done)
             "tap" -> {
-                val path = Path().apply { moveTo(coordinate(request, "x"), coordinate(request, "y")) }
-                gesture(path, request.optLong("duration_ms", 50)) { settle(it, done) }
+                val x = coordinate(request, "x")
+                val y = coordinate(request, "y")
+                overlay?.ripple(x, y)
+                val path = Path().apply { moveTo(x, y) }
+                passingTouches { restore -> gesture(path, request.optLong("duration_ms", 50)) { restore(); settle(it, done) } }
             }
             "swipe" -> {
+                val x1 = coordinate(request, "x1")
+                val y1 = coordinate(request, "y1")
+                val x2 = coordinate(request, "x2")
+                val y2 = coordinate(request, "y2")
+                overlay?.swipe(x1, y1, x2, y2)
                 val path = Path().apply {
-                    moveTo(coordinate(request, "x1"), coordinate(request, "y1"))
-                    lineTo(coordinate(request, "x2"), coordinate(request, "y2"))
+                    moveTo(x1, y1)
+                    lineTo(x2, y2)
                 }
-                gesture(path, request.optLong("duration_ms", 300)) { settle(it, done) }
+                passingTouches { restore -> gesture(path, request.optLong("duration_ms", 300)) { restore(); settle(it, done) } }
             }
             "global" -> settle(global(request.optString("action")), done)
             "launch" -> launch(request.optString("package"), done)
@@ -84,8 +140,135 @@ class CoCodeAccessibilityService : AccessibilityService() {
             "screenshot" ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(done)
                 else done(bridgeError("screenshot_requires_android_11"))
-            else -> done(bridgeError("unknown_operation"))
         }
+    }
+
+    private fun initialLabel(request: JSONObject): OpLabel? = when (request.optString("op")) {
+        "inspect" -> OpLabel.Inspect
+        "screenshot" -> OpLabel.Screenshot
+        "apps" -> OpLabel.ListApps
+        "swipe" -> OpLabel.Swipe
+        "tap" -> OpLabel.Tap(long = request.optLong("duration_ms", 50) >= LONG_PRESS_MS)
+        "global" -> OpLabel.Global(request.optString("action"))
+        "launch" -> request.optString("package").let { OpLabel.Launch(appLabel(it) ?: it) }
+        "node" -> when (val action = request.optString("action")) {
+            "set_text" -> OpLabel.Type(target = null, length = request.optString("text").length)
+            else -> OpLabel.Node(nodeAction(action), target = null)
+        }
+        else -> null
+    }
+
+    private fun nodeAction(action: String) = when (action) {
+        "long_click" -> NodeAction.LongClick
+        "scroll_forward" -> NodeAction.ScrollForward
+        "scroll_backward" -> NodeAction.ScrollBackward
+        else -> NodeAction.Click
+    }
+
+    private fun appLabel(packageName: String): String? = runCatching {
+        @Suppress("DEPRECATION")
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+    }.getOrNull()
+
+    private fun targetFound(node: AccessibilityNodeInfo, action: String) {
+        overlay?.highlight(android.graphics.Rect().also(node::getBoundsInScreen))
+        when (action) {
+            "click", "long_click" -> tracker.refine(OpLabel.Node(nodeAction(action), node.overlayName()))
+            else -> return
+        }
+        showControl()
+    }
+
+    /** Runs an injected gesture with the overlay letting touches through to the app underneath. */
+    private fun passingTouches(gesture: (restore: () -> Unit) -> Unit) {
+        val current = overlay ?: return gesture {}
+        current.passTouches()
+        whenOverlayUntouchable(SystemClock.uptimeMillis() + UNTOUCHABLE_WAIT_MS) { gesture { current.restoreTouch() } }
+    }
+
+    /**
+     * Input and accessibility read the same window list, so once no window of ours takes touches
+     * there, an injected gesture goes to the app underneath. Bounded, so a gesture is never held up.
+     */
+    private fun whenOverlayUntouchable(deadline: Long, then: () -> Unit) {
+        if (!overlayTakesTouches() || SystemClock.uptimeMillis() >= deadline) return then()
+        Choreographer.getInstance().postFrameCallback { whenOverlayUntouchable(deadline, then) }
+    }
+
+    private fun overlayTakesTouches(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val region = Region()
+        return windows.any { window ->
+            try {
+                window.getRegionInScreen(region)
+                !region.isEmpty && isOwnOverlayWindow(window)
+            } finally {
+                @Suppress("DEPRECATION")
+                window.recycle()
+            }
+        }
+    }
+
+    private fun showControl() {
+        val now = SystemClock.uptimeMillis()
+        tracker.tick(now)
+        overlay?.render(tracker.session, now, AndroidBridge.overlayVisible)
+        main.removeCallbacks(ticker)
+        if (tracker.session != null) main.postDelayed(ticker, OVERLAY_TICK_MS)
+    }
+
+    internal fun onCoxThread(thread: CoxThread) {
+        tracker.coxThread(thread, SystemClock.uptimeMillis())
+        showControl()
+    }
+
+    internal fun onCoxLinkLost() {
+        tracker.coxLinkLost(SystemClock.uptimeMillis())
+        showControl()
+    }
+
+    internal fun refreshOverlay() = showControl()
+
+    internal fun stopControl() {
+        val thread = tracker.stop(SystemClock.uptimeMillis())
+        showControl()
+        if (thread != null) AndroidBridge.sendCoxStop(thread)
+    }
+
+    private fun openConversation(path: String?) {
+        val intent = Intent(this, MainActivity::class.java)
+            .setAction(ACTION_OPEN_CONVERSATION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (path != null) intent.putExtra(EXTRA_CONVERSATION_PATH, path)
+        runCatching { startActivity(intent) }.onFailure { Log.w("CoCodeOverlay", "Could not open CoCode from the overlay", it) }
+        showControl()
+    }
+
+    private fun isOwnOverlay(windowId: Int): Boolean {
+        if (windowId < 0) return false
+        if (windowId in overlayWindows) return true
+        if (tracker.session == null) return false
+        val own = windows.any { window ->
+            try {
+                window.id == windowId && isOwnOverlayWindow(window)
+            } finally {
+                @Suppress("DEPRECATION")
+                window.recycle()
+            }
+        }
+        if (own) rememberOverlayWindow(windowId)
+        return own
+    }
+
+    private fun isOwnOverlayWindow(window: AccessibilityWindowInfo): Boolean {
+        if (window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
+        val root = window.root ?: return false
+        return root.useNode { root.packageName?.toString() == packageName }
+    }
+
+    private fun rememberOverlayWindow(id: Int) {
+        overlayWindows.add(id)
+        if (overlayWindows.size > 16) overlayWindows.remove(overlayWindows.first())
     }
 
     /**
@@ -114,10 +297,21 @@ class CoCodeAccessibilityService : AccessibilityService() {
         return root.useNode { root.packageName?.toString() }
     }
 
+    /** Our own overlay is never part of what the agent sees or acts on. */
     private fun roots(allWindows: Boolean): List<AccessibilityNodeInfo> =
         if (allWindows) {
             windows.mapNotNull { window ->
-                try { window.root } finally {
+                try {
+                    val root = window.root
+                    if (root != null && window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                        root.packageName?.toString() == packageName
+                    ) {
+                        rememberOverlayWindow(window.id)
+                        root.useNode { null }
+                    } else {
+                        root
+                    }
+                } finally {
                     @Suppress("DEPRECATION")
                     window.recycle()
                 }
@@ -133,10 +327,13 @@ class CoCodeAccessibilityService : AccessibilityService() {
             // Typing without a node goes to the input that currently has focus.
             if (action != "set_text") return bridgeError("invalid_node")
             val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return bridgeError("no_focused_input")
-            return focused.useNode { perform(focused, action, text) }
+            return focused.useNode {
+                targetFound(focused, action)
+                perform(focused, action, text)
+            }
         }
         val snapshot = if (request.has("snapshot")) request.getString("snapshot") else null
-        return nodes.act(snapshot, request.getInt("node"), action, text)
+        return nodes.act(snapshot, request.getInt("node"), action, text) { targetFound(it, action) }
     }
 
     private fun coordinate(request: JSONObject, key: String): Float {
@@ -221,6 +418,20 @@ class CoCodeAccessibilityService : AccessibilityService() {
 
     @RequiresApi(Build.VERSION_CODES.R)
     private fun screenshot(done: (JSONObject) -> Unit) {
+        val current = overlay ?: return capture(done)
+        current.hideForCapture {
+            capture { result ->
+                main.post {
+                    current.showAfterCapture()
+                    done(result)
+                }
+            }
+        }
+    }
+
+    /** Answers on the encoder thread. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun capture(done: (JSONObject) -> Unit) {
         takeScreenshot(Display.DEFAULT_DISPLAY, encoder, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val buffer = result.hardwareBuffer

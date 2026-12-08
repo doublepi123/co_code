@@ -94,6 +94,7 @@ class ProotCommandsTest {
         assertFalse(env.containsKey("COX_HOME"))
         assertFalse(env.containsKey("COX_AUTH_PASSWORD"))
         assertFalse(env.containsKey("COX_UPDATES_MANAGED_BY"))
+        assertFalse(env.containsKey("COCODE_ANDROID_BRIDGE_ADDRESS_FILE"))
         assertEquals("secret-password", env["T3CODE_AUTH_PASSWORD"])
     }
 
@@ -135,6 +136,7 @@ class ProotCommandsTest {
             )
 
         assertEquals("CoCode", env["COX_UPDATES_MANAGED_BY"])
+        assertEquals("/opt/cocode/android-accessibility/address", env["COCODE_ANDROID_BRIDGE_ADDRESS_FILE"])
     }
 
     @Test
