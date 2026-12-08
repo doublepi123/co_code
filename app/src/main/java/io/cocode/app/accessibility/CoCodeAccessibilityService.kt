@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Region
 import android.os.Build
 import android.os.Handler
@@ -27,8 +28,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** An action has settled once no accessibility event arrived for this long. */
-private const val QUIET_MS = 300L
-private const val SETTLE_MAX_MS = 2_000L
+private const val QUIET_MS = 200L
+private const val SETTLE_MAX_MS = 1_000L
 private const val LAUNCH_MAX_MS = 4_000L
 private const val LAUNCH_BLOCKED_DETAIL =
     "Android did not bring the app to the front. Some systems block apps from opening other apps while in the " +
@@ -40,6 +41,14 @@ private const val STOPPED_DETAIL =
 private const val LONG_PRESS_MS = 400L
 private const val OVERLAY_TICK_MS = 1_000L
 private const val OVERLAY_WINDOW_WAIT_MS = 1_000L
+/** Screenshots for the model are scaled down to this longest edge unless full resolution is asked for. */
+private const val SCREENSHOT_LONG_EDGE = 1280
+private const val SCREENSHOT_INTERVAL_MS = 350L
+private const val SCREENSHOT_RETRIES = 3
+private const val MAX_BATCH_STEPS = 20
+private const val MAX_WAIT_MS = 5_000L
+/** Operations that change the screen; they can return what the screen shows afterwards. */
+private val SCREEN_CHANGING = setOf("node", "tap", "swipe", "global", "launch", "batch")
 internal const val ACTION_OPEN_CONVERSATION = "io.cocode.app.action.OPEN_CONVERSATION"
 internal const val EXTRA_CONVERSATION_PATH = "io.cocode.app.extra.CONVERSATION_PATH"
 
@@ -48,6 +57,8 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private lateinit var encoder: ExecutorService
     private val main = Handler(Looper.getMainLooper())
     private var lastEventAt = 0L
+    /** The window the user works in; only its content changes count while an action settles. */
+    private var activeWindowId = -1
     /** Launches waiting for their app to become the active window; each returns true once finished. */
     private val launchWatchers = mutableListOf<() -> Boolean>()
     private val tracker = ControlTracker()
@@ -63,14 +74,34 @@ class CoCodeAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         encoder = Executors.newSingleThreadExecutor()
         overlay = BridgeOverlay(this, onStop = ::stopControl, onOpen = ::openConversation)
+        activeWindowId = currentActiveWindowId()
         AndroidBridge.bind(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event != null && isOwnOverlay(event.windowId)) return
-        lastEventAt = SystemClock.uptimeMillis()
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                activeWindowId = currentActiveWindowId()
+                lastEventAt = SystemClock.uptimeMillis()
+            }
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                activeWindowId = currentActiveWindowId()
+                // A window coming, going or taking over counts; another window only moving or relayering does not.
+                val structural = Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+                    event.windowChanges and (AccessibilityEvent.WINDOWS_CHANGE_ADDED or AccessibilityEvent.WINDOWS_CHANGE_REMOVED or
+                        AccessibilityEvent.WINDOWS_CHANGE_ACTIVE) != 0
+                if (structural || event.windowId == activeWindowId) lastEventAt = SystemClock.uptimeMillis()
+            }
+            // A clock or a notification icon redrawing elsewhere is not the screen reacting to an action.
+            else -> if (event == null || activeWindowId < 0 || event.windowId == activeWindowId) {
+                lastEventAt = SystemClock.uptimeMillis()
+            }
+        }
         launchWatchers.removeAll { it() }
     }
+
+    private fun currentActiveWindowId(): Int = rootInActiveWindow?.let { root -> root.useNode { root.windowId } } ?: -1
 
     override fun onInterrupt() = Unit
 
@@ -95,6 +126,60 @@ class CoCodeAccessibilityService : AccessibilityService() {
     }
 
     internal fun handle(request: JSONObject, done: (JSONObject) -> Unit) {
+        val op = request.optString("op")
+        val observe: (JSONObject) -> Unit = { result ->
+            if (op in SCREEN_CHANGING) observe(result, request.optString("observe"), done) else done(result)
+        }
+        if (op == "batch") batch(request, observe) else perform(request, observe)
+    }
+
+    /**
+     * Adds what the screen shows now: the visible nodes of the active window with a snapshot to act
+     * on, or a scaled-down screenshot. Also after a failed action, so the agent can carry on without
+     * inspecting again; never after a stop, which ends phone control.
+     */
+    private fun observe(result: JSONObject, mode: String, done: (JSONObject) -> Unit) {
+        if (result.optString("error") == "stopped_by_user") return done(result)
+        when (mode) {
+            "nodes" -> done(result.put("screen", nodes.inspect(allWindows = false, visibleOnly = true)))
+            "screenshot" ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    screenshot(full = false) { shot -> done(result.put("image", shot.optJSONObject("image") ?: shot)) }
+                } else {
+                    done(result)
+                }
+            else -> done(result)
+        }
+    }
+
+    /** Runs steps in order, each settled before the next; the first failure ends the batch. */
+    private fun batch(request: JSONObject, done: (JSONObject) -> Unit) {
+        val steps = request.optJSONArray("steps")
+        if (steps == null || steps.length() == 0 || steps.length() > MAX_BATCH_STEPS) return done(bridgeError("invalid_request"))
+        val results = JSONArray()
+        fun next(index: Int) {
+            if (index == steps.length()) return done(JSONObject().put("ok", true).put("steps", results))
+            val step = steps.optJSONObject(index) ?: return done(bridgeError("invalid_request"))
+            if (step.optString("op") == "wait") {
+                results.put(JSONObject().put("ok", true))
+                main.postDelayed({ next(index + 1) }, step.optLong("ms").coerceIn(0, MAX_WAIT_MS))
+                return
+            }
+            if (step.optString("op") !in SCREEN_CHANGING - "batch") return done(bridgeError("invalid_request"))
+            perform(step) { result ->
+                results.put(result)
+                if (result.optBoolean("ok")) {
+                    next(index + 1)
+                } else {
+                    done(bridgeError(result.optString("error"), result.optString("detail").takeIf { it.isNotEmpty() })
+                        .put("failed_step", index).put("steps", results))
+                }
+            }
+        }
+        next(0)
+    }
+
+    private fun perform(request: JSONObject, done: (JSONObject) -> Unit) {
         val label = initialLabel(request) ?: return done(bridgeError("unknown_operation"))
         if (!tracker.admit(SystemClock.uptimeMillis())) return done(bridgeError("stopped_by_user", STOPPED_DETAIL))
         tracker.opStarted(label, SystemClock.uptimeMillis())
@@ -120,7 +205,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
                 val y = coordinate(request, "y")
                 overlay?.ripple(x, y)
                 val path = Path().apply { moveTo(x, y) }
-                passingTouches { restore -> gesture(path, request.optLong("duration_ms", 50)) { restore(); settle(it, done) } }
+                passingTouches(RectF(x, y, x, y)) { restore -> gesture(path, request.optLong("duration_ms", 50)) { restore(); settle(it, done) } }
             }
             "swipe" -> {
                 val x1 = coordinate(request, "x1")
@@ -132,13 +217,14 @@ class CoCodeAccessibilityService : AccessibilityService() {
                     moveTo(x1, y1)
                     lineTo(x2, y2)
                 }
-                passingTouches { restore -> gesture(path, request.optLong("duration_ms", 300)) { restore(); settle(it, done) } }
+                val area = RectF(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))
+                passingTouches(area) { restore -> gesture(path, request.optLong("duration_ms", 300)) { restore(); settle(it, done) } }
             }
             "global" -> settle(global(request.optString("action")), done)
             "launch" -> launch(request.optString("package"), done)
             "apps" -> done(apps())
             "screenshot" ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(done)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(request.optBoolean("full_resolution"), done)
                 else done(bridgeError("screenshot_requires_android_11"))
         }
     }
@@ -179,9 +265,12 @@ class CoCodeAccessibilityService : AccessibilityService() {
         showControl()
     }
 
-    /** Runs an injected gesture with the overlay letting touches through to the app underneath. */
-    private fun passingTouches(gesture: (restore: () -> Unit) -> Unit) {
-        val current = overlay ?: return gesture {}
+    /**
+     * Runs an injected gesture with the overlay letting touches through to the app underneath. A
+     * gesture that stays away from the pill or panel runs at once.
+     */
+    private fun passingTouches(area: RectF, gesture: (restore: () -> Unit) -> Unit) {
+        val current = overlay?.takeIf { it.covers(area) } ?: return gesture {}
         current.passTouches()
         whenOverlayWindows({ !overlayListed(touchable = true) }) { gesture { current.restoreTouch() } }
     }
@@ -278,6 +367,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
      * Answers once the UI has stopped changing, so the next inspection sees the result of the action:
      * at least [QUIET_MS] after the action and after the last accessibility event, at most [SETTLE_MAX_MS].
      */
+
     private fun settle(result: JSONObject, done: (JSONObject) -> Unit) {
         if (!result.optBoolean("ok")) return done(result)
         val start = SystemClock.uptimeMillis()
@@ -416,44 +506,68 @@ class CoCodeAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", true).put("apps", JSONArray(found))
     }
 
+    /** Answers `{ok, image}` on the main thread; the overlay is hidden while the screen is captured. */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun screenshot(done: (JSONObject) -> Unit) {
-        val current = overlay ?: return capture(done)
+    private fun screenshot(full: Boolean, done: (JSONObject) -> Unit) {
+        val current = overlay ?: return capture(full, done)
         current.hideForCapture()
         whenOverlayWindows({ !overlayListed(touchable = false) }) {
             // One more frame, so the composition without the overlay is the one captured.
             Choreographer.getInstance().postFrameCallback {
-                capture { result ->
-                    main.post {
-                        current.showAfterCapture()
-                        done(result)
-                    }
-                }
+                capture(full, { result ->
+                    current.showAfterCapture()
+                    done(result)
+                })
             }
         }
     }
 
-    /** Answers on the encoder thread. */
+    /**
+     * Encodes on the encoder thread and answers on the main thread. Unless [full], the image is
+     * scaled so its longest edge is [SCREENSHOT_LONG_EDGE]; `scale` turns image pixels into screen pixels.
+     */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun capture(done: (JSONObject) -> Unit) {
+    private fun capture(full: Boolean, done: (JSONObject) -> Unit, retries: Int = SCREENSHOT_RETRIES) {
+        val answer: (JSONObject) -> Unit = { result -> main.post { done(result) } }
         takeScreenshot(Display.DEFAULT_DISPLAY, encoder, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val buffer = result.hardwareBuffer
-                val bitmap = try {
+                val screen = try {
                     Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
                 } finally {
                     buffer.close()
-                } ?: return done(bridgeError("screenshot_failed"))
-                val jpeg = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
-                done(
-                    JSONObject().put("ok", true).put("mime", "image/jpeg")
-                        .put("width", bitmap.width).put("height", bitmap.height)
-                        .put("data", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)),
+                } ?: return answer(bridgeError("screenshot_failed"))
+                val longEdge = maxOf(screen.width, screen.height)
+                val image = if (full || longEdge <= SCREENSHOT_LONG_EDGE) {
+                    screen
+                } else {
+                    val factor = SCREENSHOT_LONG_EDGE.toFloat() / longEdge
+                    Bitmap.createScaledBitmap(screen, Math.round(screen.width * factor), Math.round(screen.height * factor), true)
+                }
+                val jpeg = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                val scale = Math.round(screen.width * 10_000.0 / image.width) / 10_000.0
+                answer(
+                    JSONObject().put("ok", true).put(
+                        "image",
+                        JSONObject().put("mime", "image/jpeg")
+                            .put("width", image.width).put("height", image.height)
+                            .put("screen_width", screen.width).put("screen_height", screen.height)
+                            .put("scale", scale)
+                            .put("data", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)),
+                    ),
                 )
-                bitmap.recycle()
+                if (image !== screen) image.recycle()
+                screen.recycle()
             }
 
-            override fun onFailure(errorCode: Int) = done(bridgeError("screenshot_failed", "code $errorCode"))
+            override fun onFailure(errorCode: Int) {
+                // Android allows one screenshot about every 333 ms; a second one right away waits its turn.
+                if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retries > 0) {
+                    main.postDelayed({ capture(full, done, retries - 1) }, SCREENSHOT_INTERVAL_MS)
+                } else {
+                    answer(bridgeError("screenshot_failed", "code $errorCode"))
+                }
+            }
         })
     }
 }

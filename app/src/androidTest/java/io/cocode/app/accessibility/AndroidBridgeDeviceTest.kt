@@ -80,11 +80,13 @@ class AndroidBridgeDeviceTest {
             assertTrue(nodes(initial).any { it.optBoolean("redacted") && it.optBoolean("editable") })
             val snapshot = initial.getString("snapshot")
             val button = node(initial, "Bridge fixture button")
-            repeat(2) {
-                val clicked = nodeAction(snapshot, button.getInt("id"), "click")
-                assertTrue(clicked.toString(), clicked.getBoolean("ok"))
-            }
-            assertTrue("both clicks from one snapshot should land", inspect().toString().contains("Bridge fixture clicks 2"))
+            val first = nodeAction(snapshot, button.getInt("id"), "click")
+            assertTrue(first.toString(), first.getBoolean("ok"))
+            // The settled screen comes back with the action, including the app's late update.
+            val second = call(op("node").put("snapshot", snapshot).put("node", button.getInt("id")).put("action", "click").put("observe", "nodes"))
+            assertTrue(second.toString(), second.getBoolean("ok"))
+            assertTrue("both clicks from one snapshot should land", second.getJSONObject("screen").toString().contains("Bridge fixture clicks 2"))
+            assertFalse("without observe nothing extra is sent", first.has("screen"))
 
             val relabel = node(initial, "Bridge fixture relabel").getInt("id")
             assertTrue(nodeAction(snapshot, relabel, "click").getBoolean("ok"))
@@ -101,12 +103,50 @@ class AndroidBridgeDeviceTest {
             assertTrue(call(tap).getBoolean("ok"))
             assertTrue("coordinate tap did not land", inspect().toString().contains("Bridge fixture clicks 3"))
 
+            // Several steps in one call, from the screen the last action returned.
+            val screen = call(op("node").put("snapshot", snapshot).put("node", button.getInt("id")).put("action", "click").put("observe", "nodes"))
+                .getJSONObject("screen")
+            assertTrue(screen.toString().contains("Bridge fixture clicks 4"))
+            val fresh = screen.getString("snapshot")
+            val freshButton = node(screen, "Bridge fixture button").getInt("id")
+            val freshInput = nodes(screen).first { it.optBoolean("editable") && !it.optBoolean("redacted") }.getInt("id")
+            fun step(action: String, id: Int) = JSONObject().put("op", "node").put("action", action).put("node", id).put("snapshot", fresh)
+            val batch = call(op("batch").put("observe", "nodes").put("steps", org.json.JSONArray()
+                .put(step("click", freshButton))
+                .put(step("set_text", freshInput).put("text", "批量输入"))
+                .put(JSONObject().put("op", "wait").put("ms", 100))
+                .put(step("click", freshButton))))
+            assertTrue(batch.toString(), batch.getBoolean("ok"))
+            assertEquals(4, batch.getJSONArray("steps").length())
+            val after = batch.getJSONObject("screen").toString()
+            assertTrue("the batch's last click and typing are on the returned screen: $after",
+                after.contains("Bridge fixture clicks 6") && after.contains("批量输入"))
+            // A step whose node changed stops the batch; later steps do not run.
+            val stopped = call(op("batch").put("observe", "nodes").put("steps", org.json.JSONArray()
+                .put(step("click", freshButton))
+                .put(JSONObject().put("op", "node").put("action", "click").put("node", relabel).put("snapshot", snapshot))
+                .put(step("click", freshButton))))
+            assertEquals(stopped.toString(), "node_changed_inspect_again", stopped.optString("error"))
+            assertEquals(1, stopped.getInt("failed_step"))
+            assertEquals(2, stopped.getJSONArray("steps").length())
+            assertTrue("only the step before the failure ran", stopped.getJSONObject("screen").toString().contains("Bridge fixture clicks 7"))
+
             val screenshot = call(op("screenshot"))
             assertTrue(screenshot.toString().take(200), screenshot.getBoolean("ok"))
-            val jpeg = Base64.decode(screenshot.getString("data"), Base64.DEFAULT)
+            val shot = screenshot.getJSONObject("image")
+            val jpeg = Base64.decode(shot.getString("data"), Base64.DEFAULT)
             val image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
             assertNotNull(image)
-            assertEquals(screenshot.getInt("width"), image!!.width)
+            assertEquals(shot.getInt("width"), image!!.width)
+            val display = context.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+            assertEquals(display.width(), shot.getInt("screen_width"))
+            assertTrue("scaled to 1280 on the long edge: $shot", maxOf(image.width, image.height) == 1280)
+            assertEquals(shot.getInt("screen_width").toDouble(), shot.getDouble("scale") * image.width, 1.0)
+            val full = call(op("screenshot").put("full_resolution", true)).getJSONObject("image")
+            assertEquals(display.width(), full.getInt("width"))
+            assertEquals(1.0, full.getDouble("scale"), 0.0)
+            val observed = call(op("global").put("action", "back").put("observe", "screenshot"))
+            assertEquals(1280, maxOf(observed.getJSONObject("image").getInt("width"), observed.getJSONObject("image").getInt("height")))
 
             val apps = call(op("apps")).getJSONArray("apps").let { array -> (0 until array.length()).map(array::getJSONObject) }
             assertTrue(apps.any { it.getString("package") == "com.android.settings" && it.getBoolean("system") })

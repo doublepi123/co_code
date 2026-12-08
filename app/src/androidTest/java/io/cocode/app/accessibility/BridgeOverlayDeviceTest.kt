@@ -183,8 +183,10 @@ class BridgeOverlayDeviceTest {
             val withOverlay = capture("3-overlay-in-system-screenshot")
             val agentShot = call(op("screenshot"))
             assertTrue(agentShot.toString().take(200), agentShot.getBoolean("ok"))
-            val jpeg = Base64.decode(agentShot.getString("data"), Base64.DEFAULT)
+            val shot = agentShot.getJSONObject("image")
+            val jpeg = Base64.decode(shot.getString("data"), Base64.DEFAULT)
             val agentImage = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+            val scale = shot.getDouble("scale")
             keep("4-agent-screenshot.jpg") { it.write(jpeg) }
             assertNotNull("the overlay comes back after the screenshot", chip())
             onMain { AndroidBridge.setOverlayEnabled(context, false) }
@@ -193,7 +195,10 @@ class BridgeOverlayDeviceTest {
             onMain { AndroidBridge.setOverlayEnabled(context, true) }
             waitFor("overlay back") { chip() != null }
             assertTrue("the system screenshot shows the pill", difference(withOverlay, reference, pill) > 40)
-            assertTrue("the agent's screenshot shows the app under the pill", difference(agentImage, reference, pill) < 12)
+            // The agent gets a scaled-down image: compare it with the reference scaled the same way.
+            val scaledReference = Bitmap.createScaledBitmap(reference, agentImage.width, agentImage.height, true)
+            val scaledPill = Rect((pill.left / scale).toInt(), (pill.top / scale).toInt(), (pill.right / scale).toInt(), (pill.bottom / scale).toInt())
+            assertTrue("the agent's screenshot shows the app under the pill", difference(agentImage, scaledReference, scaledPill) < 12)
 
             // An injected tap on the pill reaches the app underneath instead of opening the panel.
             val tapped = call(op("tap").put("x", pill.centerX()).put("y", pill.centerY()))

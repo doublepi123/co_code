@@ -148,6 +148,13 @@ internal class BridgeOverlay(
         if (attached && untouchable == 1) applyChipFlags()
     }
 
+    /** Whether a gesture over [area] (screen pixels) could land on the pill or panel. */
+    fun covers(area: RectF): Boolean {
+        val chip = chipBounds ?: return false
+        val margin = dp(16f)
+        return RectF(chip).apply { inset(-margin.toFloat(), -margin.toFloat()) }.intersects(area.left, area.top, area.right, area.bottom)
+    }
+
     fun restoreTouch() {
         untouchable = (untouchable - 1).coerceAtLeast(0)
         if (untouchable == 0 && attached) applyChipFlags()

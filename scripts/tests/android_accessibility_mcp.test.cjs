@@ -31,8 +31,10 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
       if (req.op === "tap" && req.x === 1) await firstHeld;
       const result = !enabled ? { ok: false, error: "bridge_disabled" }
         : req.op === "inspect" ? { ok: true, snapshot, nodes: [{ id: 3, text: "示例" }] }
-        : req.op === "screenshot" ? { ok: true, mime: "image/jpeg", width: 2, height: 4, data: "AAEC" }
-        : { ok: true };
+        : req.op === "screenshot" || req.observe === "screenshot"
+          ? { ok: true, image: { mime: "image/jpeg", width: 2, height: 4, screen_width: 4, screen_height: 8, scale: 2, data: "AAEC" } }
+        : req.op === "batch" && req.steps[1]?.op === "tap" ? { ok: false, error: "gesture_cancelled", failed_step: 1, steps: [{ ok: true }, { ok: false }] }
+        : { ok: true, screen: { snapshot, nodes: [{ id: 4, text: "之后" }] } };
       socket.end(JSON.stringify(result) + "\n");
     });
   }) : null;
@@ -69,7 +71,7 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
   assert.deepEqual((await send("tools/list")).result.tools.map((entry) => entry.name), [
     "android_inspect", "android_screenshot", "android_click", "android_long_click", "android_scroll",
     "android_set_text", "android_tap", "android_swipe", "android_global_action", "android_launch_app",
-    "android_list_apps",
+    "android_actions", "android_list_apps",
   ]);
   for (const [name, args] of [
     ["android_click", { node: -1 }],
@@ -83,6 +85,16 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
     ["android_launch_app", { package: "" }],
     ["android_inspect", { package: "not.allowed" }],
     ["android_type_text", {}],
+    ["android_click", { node: 0, observe: "video" }],
+    ["android_screenshot", { full_resolution: "yes" }],
+    ["android_actions", { steps: [] }],
+    ["android_actions", { steps: Array.from({ length: 21 }, () => ({ action: "wait", ms: 1 })) }],
+    ["android_actions", { steps: [{ action: "click" }] }],
+    ["android_actions", { steps: [{ action: "explode" }] }],
+    ["android_actions", { steps: [{ action: "wait", ms: 5001 }] }],
+    ["android_actions", { steps: [{ action: "click", node: 1, observe: "nodes" }] }],
+    ["android_actions", { steps: [{ action: "global_action", button: "reboot" }] }],
+    ["android_actions", { steps: [{ action: "inspect" }] }],
   ]) assert.equal((await call(name, args)).error.code, -32602, name);
   assert.deepEqual(calls, []);
 
@@ -92,23 +104,56 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
     enabled = true;
     const inspect = (await call("android_inspect", { all_windows: true })).result;
     assert.equal(JSON.parse(inspect.content[0].text).nodes[0].text, "示例");
-    await call("android_click", { node: 3 });
-    await call("android_scroll", { snapshot, node: 3, direction: "backward" });
+    // Actions return the settled screen, so the next step needs no separate inspection.
+    const clicked = (await call("android_click", { node: 3 })).result;
+    assert.equal(JSON.parse(clicked.content[0].text).screen.nodes[0].text, "之后");
+    await call("android_scroll", { snapshot, node: 3, direction: "backward", observe: "none" });
     await call("android_set_text", { text: "你好" });
     await call("android_global_action", { action: "home" });
     await call("android_launch_app", { package: "com.example.app" });
     assert.deepEqual(calls.slice(-6), [
       { op: "inspect", all_windows: true },
-      { op: "node", action: "click", node: 3 },
-      { op: "node", action: "scroll_backward", node: 3, snapshot },
-      { op: "node", action: "set_text", text: "你好" },
-      { op: "global", action: "home" },
-      { op: "launch", package: "com.example.app" },
+      { op: "node", action: "click", node: 3, observe: "nodes" },
+      { op: "node", action: "scroll_backward", node: 3, snapshot, observe: "none" },
+      { op: "node", action: "set_text", text: "你好", observe: "nodes" },
+      { op: "global", action: "home", observe: "nodes" },
+      { op: "launch", package: "com.example.app", observe: "nodes" },
     ]);
 
-    const image = (await call("android_screenshot", {})).result;
+    const image = (await call("android_screenshot", { full_resolution: true })).result;
+    assert.deepEqual(calls.at(-1), { op: "screenshot", full_resolution: true });
     assert.deepEqual(image.content[0], { type: "image", data: "AAEC", mimeType: "image/jpeg" });
-    assert.deepEqual(JSON.parse(image.content[1].text), { ok: true, width: 2, height: 4 });
+    assert.deepEqual(JSON.parse(image.content[1].text), {
+      ok: true, image: { width: 2, height: 4, screen_width: 4, screen_height: 8, scale: 2 },
+    });
+    const observed = (await call("android_tap", { x: 9, y: 9, observe: "screenshot" })).result;
+    assert.equal(observed.content[0].type, "image");
+    assert.equal(observed.isError, undefined);
+
+    // Several steps in one call: node steps take the call's snapshot unless they carry their own.
+    const batch = (await call("android_actions", {
+      snapshot,
+      steps: [
+        { action: "click", node: 3 },
+        { action: "set_text", node: 5, text: "批量", snapshot: "other" },
+        { action: "wait", ms: 200 },
+        { action: "global_action", button: "back" },
+      ],
+    })).result;
+    assert.deepEqual(calls.at(-1), {
+      op: "batch",
+      observe: "nodes",
+      steps: [
+        { op: "node", action: "click", node: 3, snapshot },
+        { op: "node", action: "set_text", text: "批量", node: 5, snapshot: "other" },
+        { op: "wait", ms: 200 },
+        { op: "global", action: "back" },
+      ],
+    });
+    assert.equal(JSON.parse(batch.content[0].text).screen.nodes[0].text, "之后");
+    const failed = (await call("android_actions", { steps: [{ action: "wait", ms: 0 }, { action: "tap", x: 1, y: 1 }] })).result;
+    assert.equal(failed.isError, true);
+    assert.equal(JSON.parse(failed.content[0].text).failed_step, 1);
 
     // A second call made while the first is pending waits for it instead of failing.
     const first = call("android_tap", { x: 1, y: 2 });
@@ -119,8 +164,8 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
     assert.equal((await first).result.isError, undefined);
     assert.equal((await second).result.isError, undefined);
     assert.deepEqual(calls.slice(-2), [
-      { op: "tap", x: 1, y: 2 },
-      { op: "swipe", x1: 0, y1: 0, x2: 5, y2: 5, duration_ms: 200 },
+      { op: "tap", x: 1, y: 2, observe: "nodes" },
+      { op: "swipe", x1: 0, y1: 0, x2: 5, y2: 5, duration_ms: 200, observe: "nodes" },
     ]);
   }
 

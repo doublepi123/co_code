@@ -18,7 +18,7 @@ CoCode 由 AndChamber（MIT）派生而来，在 Alpine Linux（PRoot，无 root
 
 运行时错误会通过系统通知提醒；网页里的代理通知暂未实现。
 
-Android 版提供[无障碍桥](docs/android-accessibility-bridge.md)：在系统中开启服务后，本机 Cox 的 Agent 可以读屏、截图、点击、输入和打开应用，MCP 服务自动注册。Agent 操作时屏幕上会出现状态胶囊，显示正在操作、思考、等你处理还是已结束，并可一键停止。
+Android 版提供[无障碍桥](docs/android-accessibility-bridge.md)：在系统中开启服务后，本机 Cox 的 Agent 可以读屏、截图、点击、输入和打开应用，MCP 服务自动注册。Agent 操作时屏幕上会出现状态胶囊，显示正在操作、思考、等你处理还是已结束，并可一键停止。每次操作都会直接带回操作后的屏幕，也可以一次执行多步，减少来回等待。
 
 ### 运行时组成
 

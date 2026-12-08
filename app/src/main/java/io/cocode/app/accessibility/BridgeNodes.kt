@@ -39,7 +39,7 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
         latest = null
     }
 
-    fun inspect(allWindows: Boolean): JSONObject {
+    fun inspect(allWindows: Boolean, visibleOnly: Boolean = false): JSONObject {
         val found = roots(allWindows)
         if (found.isEmpty()) return bridgeError("no_window")
         val targets = mutableListOf<Target>()
@@ -52,7 +52,7 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
                 truncated = true
                 return
             }
-            val entry = describe(node)
+            val entry = describe(node)?.takeUnless { visibleOnly && it.optBoolean("offscreen") }
             if (entry != null) {
                 nodes.put(entry.put("id", targets.size).put("window", window))
                 targets.add(Target(window, path, identity(node)))

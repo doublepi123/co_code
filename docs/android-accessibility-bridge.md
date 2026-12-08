@@ -15,14 +15,17 @@ The card's **Let local agents control this phone** switch (on by default, rememb
 | Tool | What it does |
 |---|---|
 | `android_inspect` | Visible nodes of the active window (or every window with `all_windows`): text, description, hint, class, resource id, screen bounds, available actions and state. |
-| `android_screenshot` | JPEG of the screen at full resolution (Android 11+). Pixels match tap/swipe coordinates. |
+| `android_screenshot` | JPEG of the screen (Android 11+), scaled to 1280 px on the longest edge; `full_resolution` keeps every pixel. The result gives `scale`: multiply image coordinates by it to get the screen pixels taps and swipes use. |
 | `android_click`, `android_long_click`, `android_scroll` | Act on a node from an inspection. |
 | `android_set_text` | Replace the text of an editable node, or of the focused input when no node is given. |
 | `android_tap`, `android_swipe` | Gestures at screen coordinates; `duration_ms` turns a tap into a long press. |
 | `android_global_action` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `power_dialog`, `lock_screen`. |
 | `android_launch_app`, `android_list_apps` | Open or list launchable apps, including system apps. A launch succeeds only once the app is the active window; otherwise it returns `launch_not_foreground`. |
+| `android_actions` | Up to 20 steps in one call (`click`, `long_click`, `scroll`, `set_text`, `tap`, `swipe`, `global_action` with `button`, `launch_app`, `wait` with `ms`), each run after the previous one settled. The first failing step stops the rest and is named in `failed_step`; node steps use the call's snapshot unless they carry their own. |
 
-Node actions take the node id from an inspection and optionally its snapshot token (the latest inspection otherwise; the last eight are kept). A snapshot stays usable for any number of actions. Before acting, CoCode finds the node again and checks it is still the same element (class, resource id and, except for inputs, its text); if the screen changed underneath, the action fails with `node_changed_inspect_again` instead of hitting something else. Calls from one MCP client run one at a time, in order. Every action that changes the screen (node actions, taps, swipes, global actions, launches) answers only after the UI has settled: no accessibility event for 300 ms, at most 2 s (4 s for an app to come to the front), so the next inspection sees the result.
+Node actions take the node id from an inspection and optionally its snapshot token (the latest inspection otherwise; the last eight are kept). A snapshot stays usable for any number of actions. Before acting, CoCode finds the node again and checks it is still the same element (class, resource id and, except for inputs, its text); if the screen changed underneath, the action fails with `node_changed_inspect_again` instead of hitting something else. Calls from one MCP client run one at a time, in order. Every action that changes the screen (node actions, taps, swipes, global actions, launches, `android_actions`) answers only after the UI has settled: no change in the active window for 200 ms, at most 1 s (4 s for an app to come to the front). Content changes in other windows, such as the status bar clock, do not hold an action up; a window appearing, closing or taking over does.
+
+Each of those actions returns the settled screen, so the agent does not need another call to see what happened. `observe` chooses what: `nodes` (default) adds `screen`, the visible nodes of the active window with a fresh snapshot to act on; `screenshot` adds a scaled-down `image`; `none` adds nothing. A failed action returns the screen too, so the agent can recover in the same turn.
 
 ## Seeing what the agent does
 
@@ -35,7 +38,7 @@ While an agent controls the phone, a small status pill appears near the top of t
 
 Tap the pill to expand it: recent steps, the agent's latest message, **Stop** and **Open conversation**. Drag it anywhere; the position is remembered. **Stop** refuses every further bridge call with `stopped_by_user` and, with Cox 0.2.76+, interrupts the conversation's run; without Cox's run state the refusal lasts until the agent has made no call for 10 seconds.
 
-The overlay hides while CoCode itself is in front. It is an accessibility overlay of the same service, so it needs no extra permission, and the agent never sees it: `android_inspect` leaves it out, screenshots are taken with it hidden, and injected taps and swipes pass through it to the app underneath.
+The overlay hides while CoCode itself is in front. It is an accessibility overlay of the same service, so it needs no extra permission, and the agent never sees it: `android_inspect` leaves it out, screenshots are taken with it hidden, and injected taps and swipes pass through it to the app underneath. Only a gesture near the pill or panel waits for the overlay to let touches through; others run at once.
 
 Cox learns which conversation controls the phone from its own tool calls. CoCode starts Cox with `COCODE_ANDROID_BRIDGE_ADDRESS_FILE`; Cox connects to the same private socket, sends `{"op":"cox_link","version":1}`, then one line per change of such a thread (`{"type":"thread","threadId","title","path","state":"running|waiting|completed|failed|interrupted","tool","message"}`). CoCode answers `{"ok":true,"version":1}` and sends `{"type":"stop","threadId"}` when you press Stop.
 
