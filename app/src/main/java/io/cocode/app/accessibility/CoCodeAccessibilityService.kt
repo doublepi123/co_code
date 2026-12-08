@@ -39,7 +39,7 @@ private const val STOPPED_DETAIL =
 /** A tap held at least this long is shown as a long press. */
 private const val LONG_PRESS_MS = 400L
 private const val OVERLAY_TICK_MS = 1_000L
-private const val UNTOUCHABLE_WAIT_MS = 500L
+private const val OVERLAY_WINDOW_WAIT_MS = 1_000L
 internal const val ACTION_OPEN_CONVERSATION = "io.cocode.app.action.OPEN_CONVERSATION"
 internal const val EXTRA_CONVERSATION_PATH = "io.cocode.app.extra.CONVERSATION_PATH"
 
@@ -183,25 +183,30 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private fun passingTouches(gesture: (restore: () -> Unit) -> Unit) {
         val current = overlay ?: return gesture {}
         current.passTouches()
-        whenOverlayUntouchable(SystemClock.uptimeMillis() + UNTOUCHABLE_WAIT_MS) { gesture { current.restoreTouch() } }
+        whenOverlayWindows({ !overlayListed(touchable = true) }) { gesture { current.restoreTouch() } }
     }
 
     /**
-     * Input and accessibility read the same window list, so once no window of ours takes touches
-     * there, an injected gesture goes to the app underneath. Bounded, so a gesture is never held up.
+     * Input, the screen and accessibility read the same window list, so once our overlay changed
+     * there, an injected gesture or a screenshot no longer meets it. Bounded, so nothing is held up.
      */
-    private fun whenOverlayUntouchable(deadline: Long, then: () -> Unit) {
-        if (!overlayTakesTouches() || SystemClock.uptimeMillis() >= deadline) return then()
-        Choreographer.getInstance().postFrameCallback { whenOverlayUntouchable(deadline, then) }
+    private fun whenOverlayWindows(
+        settled: () -> Boolean,
+        deadline: Long = SystemClock.uptimeMillis() + OVERLAY_WINDOW_WAIT_MS,
+        then: () -> Unit,
+    ) {
+        if (settled() || SystemClock.uptimeMillis() >= deadline) return then()
+        Choreographer.getInstance().postFrameCallback { whenOverlayWindows(settled, deadline, then) }
     }
 
-    private fun overlayTakesTouches(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    /** Whether a window of our overlay is listed; with [touchable], only one that takes touches. */
+    private fun overlayListed(touchable: Boolean): Boolean {
+        if (touchable && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         val region = Region()
         return windows.any { window ->
             try {
-                window.getRegionInScreen(region)
-                !region.isEmpty && isOwnOverlayWindow(window)
+                if (touchable) window.getRegionInScreen(region)
+                (!touchable || !region.isEmpty) && isOwnOverlayWindow(window)
             } finally {
                 @Suppress("DEPRECATION")
                 window.recycle()
@@ -260,11 +265,9 @@ class CoCodeAccessibilityService : AccessibilityService() {
         return own
     }
 
-    private fun isOwnOverlayWindow(window: AccessibilityWindowInfo): Boolean {
-        if (window.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
-        val root = window.root ?: return false
-        return root.useNode { root.packageName?.toString() == packageName }
-    }
+    /** Matched by title: the root of an overlay window is not always available, its title is. */
+    private fun isOwnOverlayWindow(window: AccessibilityWindowInfo): Boolean =
+        window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && window.title?.toString() == BridgeOverlay.OVERLAY_TITLE
 
     private fun rememberOverlayWindow(id: Int) {
         overlayWindows.add(id)
@@ -302,14 +305,11 @@ class CoCodeAccessibilityService : AccessibilityService() {
         if (allWindows) {
             windows.mapNotNull { window ->
                 try {
-                    val root = window.root
-                    if (root != null && window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-                        root.packageName?.toString() == packageName
-                    ) {
+                    if (isOwnOverlayWindow(window)) {
                         rememberOverlayWindow(window.id)
-                        root.useNode { null }
+                        null
                     } else {
-                        root
+                        window.root
                     }
                 } finally {
                     @Suppress("DEPRECATION")
@@ -419,11 +419,15 @@ class CoCodeAccessibilityService : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun screenshot(done: (JSONObject) -> Unit) {
         val current = overlay ?: return capture(done)
-        current.hideForCapture {
-            capture { result ->
-                main.post {
-                    current.showAfterCapture()
-                    done(result)
+        current.hideForCapture()
+        whenOverlayWindows({ !overlayListed(touchable = false) }) {
+            // One more frame, so the composition without the overlay is the one captured.
+            Choreographer.getInstance().postFrameCallback {
+                capture { result ->
+                    main.post {
+                        current.showAfterCapture()
+                        done(result)
+                    }
                 }
             }
         }

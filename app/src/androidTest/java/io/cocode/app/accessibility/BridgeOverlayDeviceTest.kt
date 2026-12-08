@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
  * The phone-control overlay against the real accessibility service, bridge socket and window
@@ -106,13 +107,14 @@ class BridgeOverlayDeviceTest {
         return shot
     }
 
-    private fun luminance(image: Bitmap, area: Rect): Double {
+    /** Mean per-channel difference of two captures inside [area]; JPEG noise stays in single digits. */
+    private fun difference(image: Bitmap, reference: Bitmap, area: Rect): Double {
         var total = 0.0
         var count = 0
-        val inner = Rect(area).apply { inset(area.width() / 4, area.height() / 4) }
-        for (x in inner.left until inner.right step 2) for (y in inner.top until inner.bottom step 2) {
-            val pixel = image.getPixel(x, y)
-            total += 0.299 * Color.red(pixel) + 0.587 * Color.green(pixel) + 0.114 * Color.blue(pixel)
+        for (x in area.left until area.right step 2) for (y in area.top until area.bottom step 2) {
+            val a = image.getPixel(x, y)
+            val b = reference.getPixel(x, y)
+            total += (abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))) / 3.0
             count += 1
         }
         return total / count
@@ -171,9 +173,14 @@ class BridgeOverlayDeviceTest {
             val jpeg = Base64.decode(agentShot.getString("data"), Base64.DEFAULT)
             val agentImage = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
             keep("4-agent-screenshot.jpg") { it.write(jpeg) }
-            assertTrue("the system screenshot shows the dark pill", luminance(withOverlay, pill) < 120)
-            assertTrue("the agent's screenshot shows the app under the pill", luminance(agentImage, pill) > 200)
             assertNotNull("the overlay comes back after the screenshot", chip())
+            onMain { AndroidBridge.setOverlayEnabled(context, false) }
+            waitFor("overlay off for the reference") { chip() == null }
+            val reference = capture("3b-reference-without-overlay")
+            onMain { AndroidBridge.setOverlayEnabled(context, true) }
+            waitFor("overlay back") { chip() != null }
+            assertTrue("the system screenshot shows the pill", difference(withOverlay, reference, pill) > 40)
+            assertTrue("the agent's screenshot shows the app under the pill", difference(agentImage, reference, pill) < 12)
 
             // An injected tap on the pill reaches the app underneath instead of opening the panel.
             val tapped = call(op("tap").put("x", pill.centerX()).put("y", pill.centerY()))

@@ -15,12 +15,9 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
-import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -37,9 +34,8 @@ private const val PILL_BACKGROUND = 0xEB18181B.toInt()
 private const val PANEL_BACKGROUND = 0xF218181B.toInt()
 private const val MUTED_TEXT = 0xFFA1A1AA.toInt()
 private const val CURRENT_STEP_TEXT = 0xFF93C5FD.toInt()
+private const val EDGE = 0x40FFFFFF
 private const val EFFECT_MS = 900L
-/** Waiting for a hidden frame never blocks a screenshot longer than this. */
-private const val CAPTURE_FALLBACK_MS = 150L
 
 internal fun phaseColor(phase: Phase): Int = when (phase) {
     is Phase.Operating -> 0xFF2563EB.toInt()
@@ -64,7 +60,6 @@ internal class BridgeOverlay(
     private val onOpen: (path: String?) -> Unit,
 ) {
     private val windows = service.getSystemService(WindowManager::class.java)
-    private val main = Handler(Looper.getMainLooper())
     private val prefs = service.getSharedPreferences("android_bridge", Context.MODE_PRIVATE)
     private val density = service.resources.displayMetrics.density
     private fun dp(value: Float) = (value * density).toInt()
@@ -90,7 +85,6 @@ internal class BridgeOverlay(
     private var centerOffset = prefs.getInt(KEY_X, 0)
     private var attached = false
     private var expanded = false
-    private var capturing = false
     private var untouchable = 0
     private var shown: ControlSession? = null
     private var now = 0L
@@ -153,42 +147,23 @@ internal class BridgeOverlay(
         if (untouchable == 0 && attached) applyChipFlags()
     }
 
-    /** Hides the overlay content until [showAfterCapture]; [then] runs once a frame without it is on screen. */
-    fun hideForCapture(then: () -> Unit) {
-        capturing = true
-        if (!attached) return then()
-        chipRoot.getChildAt(0)?.visibility = View.INVISIBLE
-        stage.visibility = View.INVISIBLE
-        var done = false
-        val proceed = {
-            if (!done) {
-                done = true
-                afterFrames(1, then)
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            chipRoot.viewTreeObserver.registerFrameCommitCallback { main.post { proceed() } }
-            chipRoot.invalidate()
-        } else {
-            afterFrames(2, proceed)
-        }
-        main.postDelayed(proceed, CAPTURE_FALLBACK_MS)
+    /**
+     * Hides both windows until [showAfterCapture]. An invisible root takes the window off screen and
+     * out of the window list, which is what the caller waits for before capturing.
+     */
+    fun hideForCapture() {
+        chipRoot.visibility = View.INVISIBLE
+        stageRoot.visibility = View.INVISIBLE
     }
 
     fun showAfterCapture() {
-        capturing = false
-        chipRoot.getChildAt(0)?.visibility = View.VISIBLE
-        stage.visibility = View.VISIBLE
+        chipRoot.visibility = View.VISIBLE
+        stageRoot.visibility = View.VISIBLE
     }
 
     fun destroy() {
         detach()
         stage.release()
-    }
-
-    private fun afterFrames(count: Int, then: () -> Unit) {
-        if (count <= 0) return then()
-        Choreographer.getInstance().postFrameCallback { afterFrames(count - 1, then) }
     }
 
     private fun applyChipFlags() {
@@ -236,7 +211,6 @@ internal class BridgeOverlay(
 
     private fun rebuildChip(session: ControlSession) {
         val content = if (expanded) panel(session) else pill(session)
-        if (capturing) content.visibility = View.INVISIBLE
         chipRoot.removeAllViews()
         chipRoot.addView(content)
         // A wrap-content overlay window never shrinks to new content, and its transparent rest would
@@ -264,6 +238,9 @@ internal class BridgeOverlay(
         cornerRadius = radius * density
     }
 
+    /** The pill and panel are dark everywhere; a faint edge keeps them apart from dark app bars. */
+    private fun surface(color: Int, radius: Float) = rounded(color, radius).apply { setStroke(dp(1f), EDGE) }
+
     private fun dot(phase: Phase) = View(service).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -277,7 +254,7 @@ internal class BridgeOverlay(
         return LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(PILL_BACKGROUND, 18f)
+            background = surface(PILL_BACKGROUND, 18f)
             setPadding(dp(10f), dp(7f), dp(14f), dp(7f))
             addView(dot(phase))
             addView(text(13f, bold = true).apply {
@@ -299,7 +276,7 @@ internal class BridgeOverlay(
         val width = minOf(service.resources.displayMetrics.widthPixels - dp(24f), dp(360f))
         return LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(PANEL_BACKGROUND, 16f)
+            background = surface(PANEL_BACKGROUND, 16f)
             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
             minimumWidth = width
             layoutParams = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -481,7 +458,7 @@ internal class BridgeOverlay(
     }
 
     internal companion object {
-        const val OVERLAY_TITLE = "CoCode phone control"
+        const val OVERLAY_TITLE = "io.cocode.app.phone-control-overlay"
         private const val KEY_X = "overlay_x"
         private const val KEY_Y = "overlay_y"
     }
