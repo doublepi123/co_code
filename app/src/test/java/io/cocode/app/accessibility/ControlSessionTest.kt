@@ -94,6 +94,21 @@ class ControlSessionTest {
         assertNull("nothing to stop without a session", ControlTracker().stop(now = 0))
     }
 
+    @Test fun aHandoffShowsUntilTheUserContinuesAndNeverLooksIdle() {
+        val tracker = ControlTracker()
+        tracker.opStarted(tap, now = 0)
+        tracker.opFinished(now = 100)
+        tracker.handoffStarted("Enter the code", now = 200)
+        assertEquals(Phase.YourTurn("Enter the code"), tracker.session?.phase)
+        assertFalse("the user may take minutes", tracker.tick(now = 200 + IDLE_END_MS * 5))
+        tracker.handoffEnded(now = 9_000)
+        assertEquals(Phase.Thinking(sinceMs = 9_000, tool = null), tracker.session?.phase)
+
+        tracker.handoffStarted("Pick a photo", now = 10_000)
+        tracker.stop(now = 11_000)
+        assertEquals("Stop wins over a handoff", Phase.Ended(Outcome.Stopped), tracker.session?.phase)
+    }
+
     @Test fun parsesOnlyWellFormedThreadLines() {
         val line = """{"type":"thread","threadId":"t1","title":"Invite","path":"/env%201/t1","state":"waiting","tool":null,"message":"Asking"}"""
         assertEquals(

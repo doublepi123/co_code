@@ -374,4 +374,12 @@
     <string name="overlay_op_power_dialog">Opening the power menu</string>
     <string name="overlay_op_lock_screen">Locking the screen</string>
     <string name="overlay_op_system">Pressing a system button</string>
+    <string name="overlay_op_open_url">Opening a link</string>
+    <string name="overlay_op_start_activity">Opening an app screen</string>
+    <string name="overlay_op_share">Sharing text</string>
+    <string name="overlay_op_collect">Reading the whole list</string>
+    <string name="overlay_op_clipboard_read">Reading the clipboard</string>
+    <string name="overlay_op_clipboard_write">Copying to the clipboard</string>
+    <string name="overlay_your_turn">Your turn</string>
+    <string name="overlay_continue">Continue</string>
 </resources>

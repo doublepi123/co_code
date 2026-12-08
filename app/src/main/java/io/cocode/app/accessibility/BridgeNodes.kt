@@ -27,6 +27,11 @@ private data class Identity(val uniqueId: String?, val resourceId: String?, val 
 private data class Target(val window: Int, val path: List<Int>, val identity: Identity)
 private class Snapshot(val token: String, val targets: List<Target>)
 
+internal sealed interface Lookup {
+    data class Found(val node: AccessibilityNodeInfo) : Lookup
+    data class Missing(val error: JSONObject) : Lookup
+}
+
 /** Serializes the nodes of the active or all windows and acts on them again later; a snapshot stays usable until its node changes. */
 internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<AccessibilityNodeInfo>) {
     private val snapshots = object : LinkedHashMap<String, Snapshot>() {
@@ -47,21 +52,24 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
         val nodes = JSONArray()
         var truncated = false
 
-        fun visit(node: AccessibilityNodeInfo, window: Int, path: List<Int>) {
+        /** [parent] is the id of the nearest listed ancestor, so readers can tell which text sits inside which row. */
+        fun visit(node: AccessibilityNodeInfo, window: Int, path: List<Int>, parent: Int?) {
             if (targets.size >= MAX_NODES || path.size > MAX_DEPTH) {
                 truncated = true
                 return
             }
             val entry = describe(node)?.takeUnless { visibleOnly && it.optBoolean("offscreen") }
+            var listed = parent
             if (entry != null) {
-                nodes.put(entry.put("id", targets.size).put("window", window))
+                listed = targets.size
+                nodes.put(entry.put("id", listed).put("window", window).apply { if (parent != null) put("parent", parent) })
                 targets.add(Target(window, path, identity(node)))
             }
-            for (i in 0 until node.childCount) node.getChild(i)?.let { child -> child.useNode { visit(child, window, path + i) } }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { child -> child.useNode { visit(child, window, path + i, listed) } }
         }
         for (root in found) root.useNode {
             windows.put(describeWindow(root))
-            visit(root, root.windowId, emptyList())
+            visit(root, root.windowId, emptyList(), null)
         }
         val snapshot = Snapshot(UUID.randomUUID().toString(), targets)
         snapshots[snapshot.token] = snapshot
@@ -76,24 +84,33 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
         action: String,
         text: String?,
         onTarget: (AccessibilityNodeInfo) -> Unit = {},
-    ): JSONObject {
-        val snapshot = (if (token == null) latest else snapshots[token]) ?: return bridgeError("inspect_first")
-        val target = snapshot.targets.getOrNull(id) ?: return bridgeError("invalid_node")
-        val root = roots(true).let { all ->
+    ): JSONObject = when (val found = find(token, id)) {
+        is Lookup.Missing -> found.error
+        is Lookup.Found -> found.node.useNode {
+            onTarget(found.node)
+            perform(found.node, action, text)
+        }
+    }
+
+    /** Finds node [id] of a snapshot again and checks it is still the same element; the caller recycles it. */
+    fun find(token: String?, id: Int): Lookup {
+        val snapshot = (if (token == null) latest else snapshots[token]) ?: return Lookup.Missing(bridgeError("inspect_first"))
+        val target = snapshot.targets.getOrNull(id) ?: return Lookup.Missing(bridgeError("invalid_node"))
+        var node = roots(true).let { all ->
             val match = all.firstOrNull { it.windowId == target.window }
             all.forEach { if (it !== match) it.useNode {} }
             match
-        } ?: return bridgeError("window_gone_inspect_again")
-        fun walk(node: AccessibilityNodeInfo, depth: Int): JSONObject {
-            if (depth < target.path.size) {
-                val child = node.getChild(target.path[depth]) ?: return bridgeError("node_changed_inspect_again")
-                return child.useNode { walk(child, depth + 1) }
-            }
-            if (!node.refresh() || identity(node) != target.identity) return bridgeError("node_changed_inspect_again")
-            onTarget(node)
-            return perform(node, action, text)
+        } ?: return Lookup.Missing(bridgeError("window_gone_inspect_again"))
+        for (index in target.path) {
+            val child = node.getChild(index)
+            node.useNode {}
+            node = child ?: return Lookup.Missing(bridgeError("node_changed_inspect_again"))
         }
-        return root.useNode { walk(root, 0) }
+        if (!node.refresh() || identity(node) != target.identity) {
+            node.useNode {}
+            return Lookup.Missing(bridgeError("node_changed_inspect_again"))
+        }
+        return Lookup.Found(node)
     }
 
     private fun describe(node: AccessibilityNodeInfo): JSONObject? {
@@ -126,7 +143,9 @@ internal class BridgeNodes(private val roots: (allWindows: Boolean) -> List<Acce
         val result = JSONObject().put("id", root.windowId).put("package", root.packageName?.toString().orEmpty())
         val window = root.window ?: return result
         try {
+            val bounds = Rect().also(window::getBoundsInScreen)
             result.put("type", windowType(window.type)).put("active", window.isActive).put("focused", window.isFocused)
+                .put("bounds", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)))
             window.title?.let { result.put("title", it.toString()) }
         } finally {
             @Suppress("DEPRECATION")

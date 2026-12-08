@@ -49,13 +49,17 @@ internal object AndroidBridge {
     @Volatile private var coxLink: LocalSocket? = null
     private val linkWriter = Executors.newSingleThreadExecutor()
     private var appForeground = false
+    @Volatile private var appContext: Context? = null
 
     internal val serviceForTest: CoCodeAccessibilityService? get() = service
     internal val coxLinked: Boolean get() = coxLink != null
 
-    /** The overlay shows only while it is wanted, the bridge is on and CoCode itself is not in front. */
-    val overlayVisible: Boolean
-        get() = state.value.let { it.overlay && it.enabled } && !appForeground
+    /**
+     * The overlay shows only while it is wanted (or the user must answer a handoff), the bridge is on
+     * and CoCode itself is not in front.
+     */
+    fun overlayVisible(forHandoff: Boolean): Boolean =
+        state.value.let { (it.overlay || forHandoff) && it.enabled } && !appForeground
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -96,11 +100,12 @@ internal object AndroidBridge {
     fun start(context: Context, coxSettings: File): List<String> {
         stop()
         load(context)
+        appContext = context.applicationContext
         val directory = File(context.filesDir, "android-accessibility-bridge")
         val address = "cocode-ui-" + UUID.randomUUID().toString()
         directory.mkdirs()
-        context.assets.open("android-accessibility-mcp.cjs").use { input ->
-            File(directory, "mcp.cjs").outputStream().use { input.copyTo(it) }
+        for ((asset, name) in listOf("android-accessibility-mcp.cjs" to "mcp.cjs", "android-screen-text.cjs" to "android-screen-text.cjs")) {
+            context.assets.open(asset).use { input -> File(directory, name).outputStream().use { input.copyTo(it) } }
         }
         File(directory, "address").writeText(address)
         runCatching { CoxMcpRegistration.registerIn(coxSettings) }
@@ -211,13 +216,21 @@ internal object AndroidBridge {
     }
 
     private fun dispatch(frame: String, done: (JSONObject) -> Unit) {
-        val current = service ?: return done(bridgeError("android_permission_required"))
-        if (!mutableState.value.enabled) return done(bridgeError("bridge_disabled"))
         val request = runCatching { JSONObject(frame) }.getOrElse { return done(bridgeError("invalid_request")) }
+        if (request.optString("op") == "status") {
+            val context = appContext ?: return done(bridgeError("runtime_stopped"))
+            return done(bridgeStatus(context, mutableState.value, service))
+        }
+        val current = service ?: return done(bridgeError("android_permission_required", PERMISSION_DETAIL))
+        if (!mutableState.value.enabled) return done(bridgeError("bridge_disabled"))
         runCatching { current.handle(request, done) }
             .onFailure { done(bridgeError("operation_failed", it.message)) }
     }
 }
+
+private const val PERMISSION_DETAIL =
+    "The CoCode accessibility service is off. Ask the user to turn on \"CoCode Android accessibility bridge\" in " +
+        "Android Settings > Accessibility; android_status tells what else is missing."
 
 internal fun bridgeError(code: String, detail: String? = null): JSONObject =
     JSONObject().put("ok", false).put("error", code).apply { if (detail != null) put("detail", detail) }

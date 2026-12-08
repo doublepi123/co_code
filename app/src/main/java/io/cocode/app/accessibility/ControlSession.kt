@@ -42,6 +42,11 @@ internal sealed interface OpLabel {
     data class Global(val action: String) : OpLabel
     data class Launch(val app: String) : OpLabel
     data object ListApps : OpLabel
+    data object OpenUrl : OpLabel
+    data object StartActivity : OpLabel
+    data object Share : OpLabel
+    data class Clipboard(val write: Boolean) : OpLabel
+    data object Collect : OpLabel
 }
 
 internal enum class Outcome { Completed, Failed, Stopped, Idle }
@@ -51,6 +56,8 @@ internal sealed interface Phase {
     /** Between phone actions; [tool] is another tool Cox reports the run is using. */
     data class Thinking(val sinceMs: Long, val tool: String?) : Phase
     data object NeedsYou : Phase
+    /** The agent handed the phone to the user, who continues with the overlay's Continue button. */
+    data class YourTurn(val reason: String) : Phase
     data class Ended(val outcome: Outcome) : Phase
 }
 
@@ -66,10 +73,13 @@ internal data class ControlSession(
     val thread: CoxThread? = null,
     val outcome: Outcome? = null,
     val endedAt: Long? = null,
+    /** Why the agent handed the phone to the user, while it waits for Continue. */
+    val handoff: String? = null,
 ) {
     val phase: Phase
         get() = when {
             outcome != null -> Phase.Ended(outcome)
+            handoff != null -> Phase.YourTurn(handoff)
             running != null -> Phase.Operating(running.label, running.number)
             thread?.state == CoxRunState.Waiting -> Phase.NeedsYou
             else -> Phase.Thinking(idleSince, thread?.tool)
@@ -121,6 +131,18 @@ internal class ControlTracker {
         session = current.copy(steps = (current.steps + running).takeLast(KEPT_STEPS), running = null, idleSince = now)
     }
 
+    /** The agent hands the phone to the user; the session stays open while they work. */
+    fun handoffStarted(reason: String, now: Long) {
+        val current = session?.takeIf { it.outcome == null || it.outcome == Outcome.Idle }
+            ?: ControlSession(startedAt = now)
+        session = current.copy(handoff = reason, outcome = null, endedAt = null)
+    }
+
+    fun handoffEnded(now: Long) {
+        val current = session ?: return
+        if (current.handoff != null) session = current.copy(handoff = null, idleSince = now)
+    }
+
     fun coxThread(thread: CoxThread, now: Long) {
         val outcome = when (thread.state) {
             CoxRunState.Completed -> Outcome.Completed
@@ -137,7 +159,7 @@ internal class ControlTracker {
         if (thread.id == stoppedThread) releaseStop()
         val current = session ?: return
         if (current.thread?.id != thread.id || current.outcome != null) return
-        session = current.copy(thread = thread, running = null, outcome = outcome, endedAt = now)
+        session = current.copy(thread = thread, running = null, handoff = null, outcome = outcome, endedAt = now)
     }
 
     /** Without Cox, the remaining state is inferred from bridge calls again. */
@@ -149,7 +171,7 @@ internal class ControlTracker {
     /** Ends the session as stopped; returns the Cox thread to interrupt, if known. */
     fun stop(now: Long): String? {
         val current = session?.takeIf { it.outcome == null } ?: return null
-        session = current.copy(running = null, outcome = Outcome.Stopped, endedAt = now)
+        session = current.copy(running = null, handoff = null, outcome = Outcome.Stopped, endedAt = now)
         stoppedThread = current.thread?.id
         stopAttemptAt = now
         return current.thread?.id
@@ -165,7 +187,7 @@ internal class ControlTracker {
             session = null
             return true
         }
-        if (current.running == null && current.thread == null && now - current.idleSince >= IDLE_END_MS) {
+        if (current.running == null && current.thread == null && current.handoff == null && now - current.idleSince >= IDLE_END_MS) {
             session = current.copy(outcome = Outcome.Idle, endedAt = now)
             return true
         }

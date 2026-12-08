@@ -101,7 +101,7 @@ class AndroidBridgeDeviceTest {
             val bounds = node(inspect(), "Bridge fixture button").getJSONArray("bounds")
             val tap = op("tap").put("x", (bounds.getInt(0) + bounds.getInt(2)) / 2).put("y", (bounds.getInt(1) + bounds.getInt(3)) / 2)
             assertTrue(call(tap).getBoolean("ok"))
-            assertTrue("coordinate tap did not land", inspect().toString().contains("Bridge fixture clicks 3"))
+            inspect().toString().let { screen -> assertTrue("coordinate tap $tap did not land: $screen", screen.contains("Bridge fixture clicks 3")) }
 
             // Several steps in one call, from the screen the last action returned.
             val screen = call(op("node").put("snapshot", snapshot).put("node", button.getInt("id")).put("action", "click").put("observe", "nodes"))

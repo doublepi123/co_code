@@ -40,7 +40,7 @@ private const val EFFECT_MS = 900L
 internal fun phaseColor(phase: Phase): Int = when (phase) {
     is Phase.Operating -> 0xFF2563EB.toInt()
     is Phase.Thinking -> 0xFF7C3AED.toInt()
-    Phase.NeedsYou -> 0xFFD97706.toInt()
+    Phase.NeedsYou, is Phase.YourTurn -> 0xFFD97706.toInt()
     is Phase.Ended -> when (phase.outcome) {
         Outcome.Completed -> 0xFF16A34A.toInt()
         Outcome.Failed -> 0xFFDC2626.toInt()
@@ -58,6 +58,7 @@ internal class BridgeOverlay(
     private val service: AccessibilityService,
     private val onStop: () -> Unit,
     private val onOpen: (path: String?) -> Unit,
+    private val onContinue: () -> Unit,
 ) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val prefs = service.getSharedPreferences("android_bridge", Context.MODE_PRIVATE)
@@ -102,6 +103,15 @@ internal class BridgeOverlay(
             Rect(at[0], at[1], at[0] + chipRoot.width, at[1] + chipRoot.height)
         }
     internal val isExpanded get() = expanded
+    private var continueButton: View? = null
+    /** For the device test: where the handoff's Continue button is on screen. */
+    internal val continueBounds: Rect?
+        get() = continueButton?.takeIf { it.isAttachedToWindow }?.let { view ->
+            IntArray(2).let { at ->
+                view.getLocationOnScreen(at)
+                Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+            }
+        }
 
     private fun overlayParams(width: Int, height: Int) = WindowManager.LayoutParams(
         width,
@@ -120,6 +130,8 @@ internal class BridgeOverlay(
             return
         }
         if (shown?.startedAt != wanted.startedAt && !touching) expanded = false
+        // A handoff opens the panel, so Continue is one tap away.
+        if (wanted.phase is Phase.YourTurn && shown?.phase !is Phase.YourTurn && !touching) expanded = true
         shown = wanted
         if (touching) stale = true else rebuildChip(wanted)
         attach()
@@ -313,7 +325,8 @@ internal class BridgeOverlay(
                 text = session.thread?.title?.takeIf { it.isNotBlank() } ?: service.getString(R.string.overlay_panel_title)
                 setPadding(0, dp(4f), 0, dp(6f))
             })
-            session.thread?.message?.let { message ->
+            val note = (phase as? Phase.YourTurn)?.reason ?: session.thread?.message
+            note?.let { message ->
                 addView(text(12.5f, 0xFFE4E4E7.toInt()).apply {
                     text = message
                     maxLines = 4
@@ -331,9 +344,11 @@ internal class BridgeOverlay(
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(10f), 0, 0)
+                continueButton = null
+                if (phase is Phase.YourTurn) addView(button(R.string.overlay_continue, 0xFF16A34A.toInt()) { onContinue() }.also { continueButton = it })
                 if (phase !is Phase.Ended) addView(button(R.string.overlay_stop, 0xFFDC2626.toInt()) { onStop() })
                 val path = session.thread?.path
-                addView(button(if (path != null) R.string.overlay_open_conversation else R.string.overlay_open_app, 0x29FFFFFF) {
+                if (phase !is Phase.YourTurn) addView(button(if (path != null) R.string.overlay_open_conversation else R.string.overlay_open_app, 0x29FFFFFF) {
                     expanded = false
                     onOpen(path)
                 })
@@ -355,7 +370,7 @@ internal class BridgeOverlay(
         val path = session.thread?.path
         val opens = when (session.phase) {
             Phase.NeedsYou, is Phase.Ended -> path != null
-            is Phase.Operating, is Phase.Thinking -> false
+            is Phase.Operating, is Phase.Thinking, is Phase.YourTurn -> false
         }
         if (opens) {
             onOpen(path)
@@ -422,6 +437,7 @@ internal class BridgeOverlay(
             else -> service.getString(R.string.overlay_thinking)
         }
         Phase.NeedsYou -> service.getString(R.string.overlay_needs_you)
+        is Phase.YourTurn -> service.getString(R.string.overlay_your_turn)
         is Phase.Ended -> service.getString(
             when (phase.outcome) {
                 Outcome.Completed -> R.string.overlay_completed
@@ -436,6 +452,7 @@ internal class BridgeOverlay(
         is Phase.Operating -> service.getString(R.string.overlay_step, phase.step)
         is Phase.Thinking -> elapsed(now - phase.sinceMs)
         Phase.NeedsYou -> service.getString(if (session.thread?.path != null) R.string.overlay_tap_to_open else R.string.overlay_tap_for_details)
+        is Phase.YourTurn -> phase.reason
         is Phase.Ended -> service.resources.getQuantityString(R.plurals.overlay_steps, session.stepCount, session.stepCount) +
             " · " + elapsed(session.elapsedMs(now))
     }
@@ -450,6 +467,11 @@ internal class BridgeOverlay(
         OpLabel.Inspect -> service.getString(R.string.overlay_op_inspect)
         OpLabel.Screenshot -> service.getString(R.string.overlay_op_screenshot)
         OpLabel.ListApps -> service.getString(R.string.overlay_op_list_apps)
+        OpLabel.OpenUrl -> service.getString(R.string.overlay_op_open_url)
+        OpLabel.StartActivity -> service.getString(R.string.overlay_op_start_activity)
+        OpLabel.Share -> service.getString(R.string.overlay_op_share)
+        OpLabel.Collect -> service.getString(R.string.overlay_op_collect)
+        is OpLabel.Clipboard -> service.getString(if (label.write) R.string.overlay_op_clipboard_write else R.string.overlay_op_clipboard_read)
         OpLabel.Swipe -> service.getString(R.string.overlay_op_swipe)
         is OpLabel.Tap -> service.getString(if (label.long) R.string.overlay_op_long_press else R.string.overlay_op_tap)
         is OpLabel.Launch -> service.getString(R.string.overlay_op_launch, label.app)

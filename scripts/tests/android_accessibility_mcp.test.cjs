@@ -13,6 +13,7 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
   const directory = mkdtempSync(join(tmpdir(), "cocode-mcp-test-"));
   const script = join(directory, "mcp.cjs");
   copyFileSync(join(__dirname, "../../app/src/main/assets/android-accessibility-mcp.cjs"), script);
+  copyFileSync(join(__dirname, "../../app/src/main/assets/android-screen-text.cjs"), join(directory, "android-screen-text.cjs"));
   const serverAddress = "cocode-ui-" + randomUUID();
   const socketPath = "\0" + serverAddress;
   writeFileSync(join(directory, "address"), serverAddress);
@@ -31,6 +32,8 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
       if (req.op === "tap" && req.x === 1) await firstHeld;
       const result = !enabled ? { ok: false, error: "bridge_disabled" }
         : req.op === "inspect" ? { ok: true, snapshot, nodes: [{ id: 3, text: "示例" }] }
+        : req.op === "status" ? { ok: true, accessibility_service: true }
+        : req.op === "handoff" ? { ok: true, status: "waiting" }
         : req.op === "screenshot" || req.observe === "screenshot"
           ? { ok: true, image: { mime: "image/jpeg", width: 2, height: 4, screen_width: 4, screen_height: 8, scale: 2, data: "AAEC" } }
         : req.op === "batch" && req.steps[1]?.op === "tap" ? { ok: false, error: "gesture_cancelled", failed_step: 1, steps: [{ ok: true }, { ok: false }] }
@@ -71,7 +74,9 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
   assert.deepEqual((await send("tools/list")).result.tools.map((entry) => entry.name), [
     "android_inspect", "android_screenshot", "android_click", "android_long_click", "android_scroll",
     "android_set_text", "android_tap", "android_swipe", "android_global_action", "android_launch_app",
-    "android_actions", "android_list_apps",
+    "android_open_url", "android_start_activity", "android_share_text",
+    "android_actions", "android_list_apps", "android_collect", "android_clipboard_get", "android_clipboard_set",
+    "android_handoff", "android_status",
   ]);
   for (const [name, args] of [
     ["android_click", { node: -1 }],
@@ -95,6 +100,19 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
     ["android_actions", { steps: [{ action: "click", node: 1, observe: "nodes" }] }],
     ["android_actions", { steps: [{ action: "global_action", button: "reboot" }] }],
     ["android_actions", { steps: [{ action: "inspect" }] }],
+    ["android_inspect", { format: "xml" }],
+    ["android_inspect", { page: 0 }],
+    ["android_open_url", { url: "" }],
+    ["android_start_activity", { extras: [{ key: "n", type: "int", value: 2 ** 31 }] }],
+    ["android_start_activity", { extras: [{ key: "n", type: "long", value: "1" }] }],
+    ["android_start_activity", { extras: [{ key: "n", type: "bool", value: true, extra: 1 }] }],
+    ["android_start_activity", { categories: [""] }],
+    ["android_share_text", { text: "" }],
+    ["android_clipboard_set", {}],
+    ["android_collect", { max_pages: 16 }],
+    ["android_handoff", { wait_seconds: 46 }],
+    ["android_handoff", { reason: "x".repeat(201) }],
+    ["android_set_text", { text: "a", submit: "yes" }],
   ]) assert.equal((await call(name, args)).error.code, -32602, name);
   assert.deepEqual(calls, []);
 
@@ -103,16 +121,17 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
     assert.deepEqual(calls, [{ op: "inspect", all_windows: false }]);
     enabled = true;
     const inspect = (await call("android_inspect", { all_windows: true })).result;
-    assert.equal(JSON.parse(inspect.content[0].text).nodes[0].text, "示例");
-    // Actions return the settled screen, so the next step needs no separate inspection.
+    assert.equal(inspect.content[0].text, `snapshot ${snapshot}\n-- middle\n[3] text "示例"`);
+    assert.equal(JSON.parse((await call("android_inspect", { format: "json" })).result.content[0].text).nodes[0].text, "示例");
+    // Actions return the settled screen as text, so the next step needs no separate inspection.
     const clicked = (await call("android_click", { node: 3 })).result;
-    assert.equal(JSON.parse(clicked.content[0].text).screen.nodes[0].text, "之后");
+    assert.deepEqual(clicked.content[0].text.split("\n"), ['{"ok":true}', `snapshot ${snapshot}`, "-- middle", '[4] text "之后"']);
     await call("android_scroll", { snapshot, node: 3, direction: "backward", observe: "none" });
     await call("android_set_text", { text: "你好" });
     await call("android_global_action", { action: "home" });
     await call("android_launch_app", { package: "com.example.app" });
     assert.deepEqual(calls.slice(-6), [
-      { op: "inspect", all_windows: true },
+      { op: "inspect", all_windows: false },
       { op: "node", action: "click", node: 3, observe: "nodes" },
       { op: "node", action: "scroll_backward", node: 3, snapshot, observe: "none" },
       { op: "node", action: "set_text", text: "你好", observe: "nodes" },
@@ -150,10 +169,39 @@ test("MCP discovery, validation, native round trips and queued calls", { timeout
         { op: "global", action: "back" },
       ],
     });
-    assert.equal(JSON.parse(batch.content[0].text).screen.nodes[0].text, "之后");
+    assert.match(batch.content[0].text, /\[4\] text "之后"$/);
     const failed = (await call("android_actions", { steps: [{ action: "wait", ms: 0 }, { action: "tap", x: 1, y: 1 }] })).result;
     assert.equal(failed.isError, true);
     assert.equal(JSON.parse(failed.content[0].text).failed_step, 1);
+
+    // Intents, clipboard, typing with submit, collecting, handoff and status reach the native side as such.
+    await call("android_open_url", { url: "https://example.com/a", package: "com.example.browser" });
+    await call("android_start_activity", {
+      action: "android.intent.action.INSERT", data: "content://com.android.calendar/events",
+      extras: [{ key: "title", type: "string", value: "会议" }, { key: "beginTime", type: "long", value: 1796750235000 }],
+    });
+    await call("android_share_text", { text: "hello", observe: "none" });
+    await call("android_clipboard_get", {});
+    await call("android_clipboard_set", { text: "复制" });
+    await call("android_set_text", { node: 2, text: "搜索", submit: true });
+    await call("android_collect", { max_pages: 3 });
+    const handoff = (await call("android_handoff", { reason: "请输入验证码", wait_seconds: 5 })).result;
+    assert.equal(JSON.parse(handoff.content[0].text).status, "waiting");
+    await call("android_status", {});
+    assert.deepEqual(calls.slice(-9), [
+      { op: "open_url", url: "https://example.com/a", package: "com.example.browser", observe: "nodes" },
+      {
+        op: "intent", action: "android.intent.action.INSERT", data: "content://com.android.calendar/events",
+        extras: [{ key: "title", type: "string", value: "会议" }, { key: "beginTime", type: "long", value: 1796750235000 }], observe: "nodes",
+      },
+      { op: "share", text: "hello", observe: "none" },
+      { op: "clipboard" },
+      { op: "clipboard", text: "复制" },
+      { op: "node", action: "set_text", text: "搜索", submit: true, node: 2, observe: "nodes" },
+      { op: "collect", max_pages: 3, observe: "nodes" },
+      { op: "handoff", reason: "请输入验证码", wait_ms: 5000, observe: "nodes" },
+      { op: "status" },
+    ]);
 
     // A second call made while the first is pending waits for it instead of failing.
     const first = call("android_tap", { x: 1, y: 2 });

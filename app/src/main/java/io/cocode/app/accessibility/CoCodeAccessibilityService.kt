@@ -2,6 +2,7 @@ package io.cocode.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -48,7 +49,15 @@ private const val SCREENSHOT_RETRIES = 3
 private const val MAX_BATCH_STEPS = 20
 private const val MAX_WAIT_MS = 5_000L
 /** Operations that change the screen; they can return what the screen shows afterwards. */
-private val SCREEN_CHANGING = setOf("node", "tap", "swipe", "global", "launch", "batch")
+private val SCREEN_CHANGING = setOf("node", "tap", "swipe", "global", "launch", "open_url", "share", "intent", "collect", "batch")
+/** Operations a batch may run as steps. */
+private val BATCH_STEPS = setOf("node", "tap", "swipe", "global", "launch", "open_url", "share", "intent")
+private const val DEFAULT_COLLECT_PAGES = 10
+private const val HANDOFF_PENDING_DETAIL =
+    "The user has the phone after android_handoff. Call android_handoff again to wait for them instead of acting."
+private const val NOTHING_OPENED_DETAIL =
+    "Nothing new came to the front. Some systems block apps from opening others while in the background (for example " +
+        "MIUI/HyperOS \"Display pop-up windows while running in the background\"): allow it for CoCode in App info."
 internal const val ACTION_OPEN_CONVERSATION = "io.cocode.app.action.OPEN_CONVERSATION"
 internal const val EXTRA_CONVERSATION_PATH = "io.cocode.app.extra.CONVERSATION_PATH"
 
@@ -62,6 +71,12 @@ class CoCodeAccessibilityService : AccessibilityService() {
     /** Launches waiting for their app to become the active window; each returns true once finished. */
     private val launchWatchers = mutableListOf<() -> Boolean>()
     private val tracker = ControlTracker()
+    private val handoff = Handoff(main, tracker, ::showControl)
+    /** The service's own keyboard, created by Android 13+ for this service. */
+    private var keyboard: ServiceKeyboard? = null
+    private val textInput = TextInput(main) { keyboard }
+    /** Counts activity/window changes in front, so an opened intent can be told apart from nothing happening. */
+    private var windowStateChanges = 0L
     private var overlay: BridgeOverlay? = null
     /** Windows of our own overlay; their events are not the screen reacting to an action. */
     private val overlayWindows = LinkedHashSet<Int>()
@@ -73,16 +88,25 @@ class CoCodeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         encoder = Executors.newSingleThreadExecutor()
-        overlay = BridgeOverlay(this, onStop = ::stopControl, onOpen = ::openConversation)
+        overlay = BridgeOverlay(this, onStop = ::stopControl, onOpen = ::openConversation, onContinue = handoff::resume)
         activeWindowId = currentActiveWindowId()
         AndroidBridge.bind(this)
     }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun onCreateInputMethod(): android.accessibilityservice.InputMethod = ServiceKeyboard(this).also { keyboard = it }
+
+    internal val keyboardAvailable: Boolean get() = keyboard != null
+    internal val handoffWaiting: Boolean get() = handoff.waiting
+    internal val handoffCallWaitingForTest: Boolean get() = handoff.callWaiting
+    internal fun foregroundPackage(): String? = activePackage()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event != null && isOwnOverlay(event.windowId)) return
         when (event?.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 activeWindowId = currentActiveWindowId()
+                windowStateChanges += 1
                 lastEventAt = SystemClock.uptimeMillis()
             }
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
@@ -106,6 +130,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        handoff.finish(bridgeError("android_permission_required"))
         AndroidBridge.unbind(this)
         nodes.clear()
         closeOverlay()
@@ -113,6 +138,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        handoff.finish(bridgeError("android_permission_required"))
         AndroidBridge.unbind(this)
         closeOverlay()
         if (::encoder.isInitialized) encoder.shutdownNow()
@@ -130,7 +156,21 @@ class CoCodeAccessibilityService : AccessibilityService() {
         val observe: (JSONObject) -> Unit = { result ->
             if (op in SCREEN_CHANGING) observe(result, request.optString("observe"), done) else done(result)
         }
-        if (op == "batch") batch(request, observe) else perform(request, observe)
+        when {
+            op == "handoff" -> handOver(request, done)
+            handoff.waiting && op in SCREEN_CHANGING -> done(bridgeError("handoff_pending", HANDOFF_PENDING_DETAIL))
+            op == "batch" -> batch(request, observe)
+            else -> perform(request, observe)
+        }
+    }
+
+    /** Gives the phone to the user and waits, in one bounded call, for Continue; the screen comes back with it. */
+    private fun handOver(request: JSONObject, done: (JSONObject) -> Unit) {
+        if (!tracker.admit(SystemClock.uptimeMillis())) return done(bridgeError("stopped_by_user", STOPPED_DETAIL))
+        val reason = if (request.has("reason")) request.getString("reason") else null
+        handoff.request(reason, request.optLong("wait_ms", HANDOFF_WAIT_MAX_MS)) { result ->
+            if (result.optString("status") == "continued") observe(result, request.optString("observe"), done) else done(result)
+        }
     }
 
     /**
@@ -165,7 +205,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
                 main.postDelayed({ next(index + 1) }, step.optLong("ms").coerceIn(0, MAX_WAIT_MS))
                 return
             }
-            if (step.optString("op") !in SCREEN_CHANGING - "batch") return done(bridgeError("invalid_request"))
+            if (step.optString("op") !in BATCH_STEPS) return done(bridgeError("invalid_request"))
             perform(step) { result ->
                 results.put(result)
                 if (result.optBoolean("ok")) {
@@ -199,7 +239,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private fun run(request: JSONObject, done: (JSONObject) -> Unit) {
         when (request.optString("op")) {
             "inspect" -> done(nodes.inspect(request.optBoolean("all_windows")))
-            "node" -> settle(nodeAction(request), done)
+            "node" -> if (request.optString("action") == "set_text") type(request, done) else settle(nodeAction(request), done)
             "tap" -> {
                 val x = coordinate(request, "x")
                 val y = coordinate(request, "y")
@@ -222,6 +262,9 @@ class CoCodeAccessibilityService : AccessibilityService() {
             }
             "global" -> settle(global(request.optString("action")), done)
             "launch" -> launch(request.optString("package"), done)
+            "open_url", "share", "intent" -> startIntent(request, done)
+            "clipboard" -> done(if (request.has("text")) writeClipboard(this, request.getString("text")) else readClipboard(this))
+            "collect" -> collect(request, done)
             "apps" -> done(apps())
             "screenshot" ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(request.optBoolean("full_resolution"), done)
@@ -237,6 +280,11 @@ class CoCodeAccessibilityService : AccessibilityService() {
         "tap" -> OpLabel.Tap(long = request.optLong("duration_ms", 50) >= LONG_PRESS_MS)
         "global" -> OpLabel.Global(request.optString("action"))
         "launch" -> request.optString("package").let { OpLabel.Launch(appLabel(it) ?: it) }
+        "open_url" -> OpLabel.OpenUrl
+        "share" -> OpLabel.Share
+        "intent" -> OpLabel.StartActivity
+        "clipboard" -> OpLabel.Clipboard(write = request.has("text"))
+        "collect" -> OpLabel.Collect
         "node" -> when (val action = request.optString("action")) {
             "set_text" -> OpLabel.Type(target = null, length = request.optString("text").length)
             else -> OpLabel.Node(nodeAction(action), target = null)
@@ -306,7 +354,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private fun showControl() {
         val now = SystemClock.uptimeMillis()
         tracker.tick(now)
-        overlay?.render(tracker.session, now, AndroidBridge.overlayVisible)
+        overlay?.render(tracker.session, now, AndroidBridge.overlayVisible(forHandoff = handoff.waiting))
         main.removeCallbacks(ticker)
         if (tracker.session != null) main.postDelayed(ticker, OVERLAY_TICK_MS)
     }
@@ -325,6 +373,7 @@ class CoCodeAccessibilityService : AccessibilityService() {
 
     internal fun stopControl() {
         val thread = tracker.stop(SystemClock.uptimeMillis())
+        handoff.finish(bridgeError("stopped_by_user", STOPPED_DETAIL))
         showControl()
         if (thread != null) AndroidBridge.sendCoxStop(thread)
     }
@@ -390,10 +439,13 @@ class CoCodeAccessibilityService : AccessibilityService() {
         return root.useNode { root.packageName?.toString() }
     }
 
-    /** Our own overlay is never part of what the agent sees or acts on. */
+    /**
+     * Our own overlay is never part of what the agent sees or acts on. While an app comes to the
+     * front, Android can report its active root before listing its window; it is added then.
+     */
     private fun roots(allWindows: Boolean): List<AccessibilityNodeInfo> =
         if (allWindows) {
-            windows.mapNotNull { window ->
+            val listed = windows.mapNotNull { window ->
                 try {
                     if (isOwnOverlayWindow(window)) {
                         rememberOverlayWindow(window.id)
@@ -406,24 +458,56 @@ class CoCodeAccessibilityService : AccessibilityService() {
                     window.recycle()
                 }
             }
+            val active = rootInActiveWindow?.takeIf { root ->
+                listed.none { it.windowId == root.windowId } || run {
+                    root.useNode {}
+                    false
+                }
+            }
+            listed + listOfNotNull(active)
         } else {
             listOfNotNull(rootInActiveWindow)
         }
 
     private fun nodeAction(request: JSONObject): JSONObject {
         val action = request.optString("action")
-        val text = if (request.has("text")) request.getString("text") else null
-        if (!request.has("node")) {
-            // Typing without a node goes to the input that currently has focus.
-            if (action != "set_text") return bridgeError("invalid_node")
-            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return bridgeError("no_focused_input")
-            return focused.useNode {
-                targetFound(focused, action)
-                perform(focused, action, text)
+        if (!request.has("node")) return bridgeError("invalid_node")
+        return nodes.act(snapshotOf(request), request.getInt("node"), action, null) { targetFound(it, action) }
+    }
+
+    private fun snapshotOf(request: JSONObject): String? = if (request.has("snapshot")) request.getString("snapshot") else null
+
+    /** Typing goes to the given node, or to the input that has focus when no node is given. */
+    private fun type(request: JSONObject, done: (JSONObject) -> Unit) {
+        val node = if (request.has("node")) {
+            when (val found = nodes.find(snapshotOf(request), request.getInt("node"))) {
+                is Lookup.Missing -> return done(found.error)
+                is Lookup.Found -> found.node
             }
+        } else {
+            findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         }
-        val snapshot = if (request.has("snapshot")) request.getString("snapshot") else null
-        return nodes.act(snapshot, request.getInt("node"), action, text) { targetFound(it, action) }
+        node?.let { targetFound(it, "set_text") }
+        textInput.type(node, request.optString("text"), request.optBoolean("submit")) { settle(it, done) }
+    }
+
+    /** Reads the given scrollable node, or the biggest list on screen, to its end. */
+    private fun collect(request: JSONObject, done: (JSONObject) -> Unit) {
+        val list = if (request.has("node")) {
+            when (val found = nodes.find(snapshotOf(request), request.getInt("node"))) {
+                is Lookup.Missing -> return done(found.error)
+                is Lookup.Found -> found.node.takeIf { it.isScrollable } ?: run {
+                    found.node.useNode {}
+                    return done(bridgeError("not_scrollable"))
+                }
+            }
+        } else {
+            rootInActiveWindow?.let { root -> root.useNode { largestScrollable(root) } }
+                ?: return done(bridgeError("no_list", "Nothing on screen scrolls."))
+        }
+        overlay?.highlight(android.graphics.Rect().also(list::getBoundsInScreen))
+        val pages = request.optInt("max_pages", DEFAULT_COLLECT_PAGES).coerceIn(1, COLLECT_MAX_PAGES)
+        collectList(list, pages, ::settle, done)
     }
 
     private fun coordinate(request: JSONObject, key: String): Float {
@@ -463,14 +547,33 @@ class CoCodeAccessibilityService : AccessibilityService() {
     private fun launch(packageName: String, done: (JSONObject) -> Unit) {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
             ?: return done(bridgeError("app_not_launchable"))
+        open(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), arrived = { activePackage() == packageName }, failure = { bridgeError("launch_not_foreground", LAUNCH_BLOCKED_DETAIL) }, done)
+    }
+
+    /** Opens a link, share sheet or activity; succeeds once something new came to the front. */
+    private fun startIntent(request: JSONObject, done: (JSONObject) -> Unit) {
+        val intent = try {
+            requestedIntent(request)
+        } catch (error: InvalidIntent) {
+            return done(bridgeError("invalid_intent", error.message))
+        }
+        val before = windowStateChanges
+        open(intent, arrived = { windowStateChanges != before }, failure = { bridgeError("nothing_opened", NOTHING_OPENED_DETAIL) }, done)
+    }
+
+    /**
+     * Starts [intent] and waits up to [LAUNCH_MAX_MS] for [arrived], then for the UI to settle, then
+     * checks [arrived] again. The result names the app in front.
+     */
+    private fun open(intent: Intent, arrived: () -> Boolean, failure: () -> JSONObject, done: (JSONObject) -> Unit) {
         val verify: (JSONObject) -> Unit = {
-            done(if (activePackage() == packageName) it else bridgeError("launch_not_foreground", LAUNCH_BLOCKED_DETAIL))
+            done(if (arrived()) it.put("foreground", activePackage()) else failure())
         }
         val ok = JSONObject().put("ok", true)
         var finished = false
         lateinit var timeout: Runnable
         val watcher = {
-            if (!finished && activePackage() == packageName) {
+            if (!finished && arrived()) {
                 finished = true
                 main.removeCallbacks(timeout)
                 settle(ok) { verify(it) }
@@ -484,7 +587,13 @@ class CoCodeAccessibilityService : AccessibilityService() {
                 verify(ok)
             }
         }
-        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            return done(bridgeError("no_app_for_intent", "No installed app handles this."))
+        } catch (error: SecurityException) {
+            return done(bridgeError("intent_not_allowed", error.message))
+        }
         if (!watcher()) {
             launchWatchers.add(watcher)
             main.postDelayed(timeout, LAUNCH_MAX_MS)

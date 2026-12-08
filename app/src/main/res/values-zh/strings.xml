@@ -369,4 +369,12 @@
     <string name="overlay_op_power_dialog">打开电源菜单</string>
     <string name="overlay_op_lock_screen">锁定屏幕</string>
     <string name="overlay_op_system">按系统按键</string>
+    <string name="overlay_op_open_url">打开链接</string>
+    <string name="overlay_op_start_activity">打开应用页面</string>
+    <string name="overlay_op_share">分享文字</string>
+    <string name="overlay_op_collect">读取整个列表</string>
+    <string name="overlay_op_clipboard_read">读取剪贴板</string>
+    <string name="overlay_op_clipboard_write">复制到剪贴板</string>
+    <string name="overlay_your_turn">交给你了</string>
+    <string name="overlay_continue">继续</string>
 </resources>
