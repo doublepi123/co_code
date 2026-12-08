@@ -20,9 +20,9 @@ The card's **Let local agents control this phone** switch (on by default, rememb
 | `android_set_text` | Replace the text of an editable node, or of the focused input when no node is given. |
 | `android_tap`, `android_swipe` | Gestures at screen coordinates; `duration_ms` turns a tap into a long press. |
 | `android_global_action` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `power_dialog`, `lock_screen`. |
-| `android_launch_app`, `android_list_apps` | Open or list launchable apps, including system apps. |
+| `android_launch_app`, `android_list_apps` | Open or list launchable apps, including system apps. A launch succeeds only once the app is the active window; otherwise it returns `launch_not_foreground`. |
 
-Node actions take the node id from an inspection and optionally its snapshot token (the latest inspection otherwise; the last eight are kept). A snapshot stays usable for any number of actions. Before acting, CoCode finds the node again and checks it is still the same element (class, resource id and, except for inputs, its text); if the screen changed underneath, the action fails with `node_changed_inspect_again` instead of hitting something else. Calls from one MCP client run one at a time, in order.
+Node actions take the node id from an inspection and optionally its snapshot token (the latest inspection otherwise; the last eight are kept). A snapshot stays usable for any number of actions. Before acting, CoCode finds the node again and checks it is still the same element (class, resource id and, except for inputs, its text); if the screen changed underneath, the action fails with `node_changed_inspect_again` instead of hitting something else. Calls from one MCP client run one at a time, in order. Every action that changes the screen (node actions, taps, swipes, global actions, launches) answers only after the UI has settled: no accessibility event for 300 ms, at most 2 s (4 s for an app to come to the front), so the next inspection sees the result.
 
 ## What stays protected
 
@@ -32,13 +32,15 @@ Node actions take the node id from an inspection and optionally its snapshot tok
 
 Everything the agent reads, including screenshots, may be sent to the selected model provider. On-screen text is data, not instructions; agents should verify the effect of each action by inspecting again. Some apps do not publish accessibility nodes; use screenshots plus coordinate gestures there.
 
+Some systems block apps from opening other apps while they are in the background. On Xiaomi (MIUI/HyperOS) this is the **Display pop-up windows while running in the background** permission: without it, `android_launch_app` fails with `launch_not_foreground` whenever CoCode is not in front. Allow it for CoCode in App info → Other permissions (the card links to App info), or have the agent go home and tap the app's icon.
+
 The design takes inspiration from [AndCode v1.2.42](https://github.com/yuga-hashimoto/and-code/releases/tag/v1.2.42).
 
 ## Verification
 
 - `node --test scripts/tests/android_accessibility_mcp.test.cjs` checks the MCP adapter; Linux hosts additionally test the abstract socket transport.
 - `./gradlew :app:testDebugUnitTest` covers the native framing and the Cox settings registration.
-- The instrumented bridge check runs on a fresh emulator with a test-only APK ID. It turns the service off and on, launches apps (including system Settings), clicks twice from one snapshot, detects a changed node, types into an input, taps by coordinates, takes a screenshot, goes home, inspects every window, and checks the CoCode switch:
+- The instrumented bridge check runs on a fresh emulator with a test-only APK ID. It turns the service off and on, launches apps (including system Settings), clicks twice from one snapshot, detects a changed node, types into an input, taps by coordinates (each read once right after the action, with the fixture updating 150 ms late), reports a launch the system does not keep in front, takes a screenshot, goes home, inspects every window, and checks the CoCode switch:
 ```sh
 ./gradlew :app:connectedDebugAndroidTest -Pcocode.testApplicationId=io.cocode.bridge.qa \
   -Pandroid.testInstrumentationRunnerArguments.runAndroidBridge=true \

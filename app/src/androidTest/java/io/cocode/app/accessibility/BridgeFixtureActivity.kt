@@ -9,7 +9,20 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class BridgeFixtureActivity : Activity() {
+    companion object {
+        /**
+         * Global setting that makes a resume close the fixture at once, like a launch the system does not keep in
+         * front. A setting because the fixture runs in the test APK's own process, apart from the instrumentation.
+         */
+        const val FINISH_ON_RESUME = "cocode_bridge_qa_finish_on_resume"
+    }
+
     private var clicks = 0
+
+    override fun onResume() {
+        super.onResume()
+        if (android.text.TextUtils.equals(android.provider.Settings.Global.getString(contentResolver, FINISH_ON_RESUME), "1")) finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,11 +35,12 @@ class BridgeFixtureActivity : Activity() {
             addView(result)
             addView(Button(context).apply {
                 text = "Bridge fixture button"
-                setOnClickListener { result.text = "Bridge fixture clicks ${++clicks}" }
+                // Apps often update after the click returns; the bridge must wait for that.
+                setOnClickListener { postDelayed({ result.text = "Bridge fixture clicks ${++clicks}" }, 150) }
             })
             addView(Button(context).apply {
                 text = "Bridge fixture relabel"
-                setOnClickListener { text = "Bridge fixture relabeled" }
+                setOnClickListener { postDelayed({ text = "Bridge fixture relabeled" }, 150) }
             })
             addView(EditText(context).apply { setText("Bridge fixture editable") })
             addView(EditText(context).apply {

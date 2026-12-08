@@ -7,6 +7,9 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -18,9 +21,22 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+/** An action has settled once no accessibility event arrived for this long. */
+private const val QUIET_MS = 300L
+private const val SETTLE_MAX_MS = 2_000L
+private const val LAUNCH_MAX_MS = 4_000L
+private const val LAUNCH_BLOCKED_DETAIL =
+    "Android did not bring the app to the front. Some systems block apps from opening other apps while in the " +
+        "background (for example MIUI/HyperOS \"Display pop-up windows while running in the background\"): allow it " +
+        "for CoCode in App info, or go home and tap the app icon."
+
 class CoCodeAccessibilityService : AccessibilityService() {
     private val nodes = BridgeNodes { allWindows -> roots(allWindows) }
     private lateinit var encoder: ExecutorService
+    private val main = Handler(Looper.getMainLooper())
+    private var lastEventAt = 0L
+    /** Launches waiting for their app to become the active window; each returns true once finished. */
+    private val launchWatchers = mutableListOf<() -> Boolean>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -28,7 +44,10 @@ class CoCodeAccessibilityService : AccessibilityService() {
         AndroidBridge.bind(this)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        lastEventAt = SystemClock.uptimeMillis()
+        launchWatchers.removeAll { it() }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -47,26 +66,52 @@ class CoCodeAccessibilityService : AccessibilityService() {
     internal fun handle(request: JSONObject, done: (JSONObject) -> Unit) {
         when (request.optString("op")) {
             "inspect" -> done(nodes.inspect(request.optBoolean("all_windows")))
-            "node" -> done(nodeAction(request))
+            "node" -> settle(nodeAction(request), done)
             "tap" -> {
                 val path = Path().apply { moveTo(coordinate(request, "x"), coordinate(request, "y")) }
-                gesture(path, request.optLong("duration_ms", 50), done)
+                gesture(path, request.optLong("duration_ms", 50)) { settle(it, done) }
             }
             "swipe" -> {
                 val path = Path().apply {
                     moveTo(coordinate(request, "x1"), coordinate(request, "y1"))
                     lineTo(coordinate(request, "x2"), coordinate(request, "y2"))
                 }
-                gesture(path, request.optLong("duration_ms", 300), done)
+                gesture(path, request.optLong("duration_ms", 300)) { settle(it, done) }
             }
-            "global" -> done(global(request.optString("action")))
-            "launch" -> done(launch(request.optString("package")))
+            "global" -> settle(global(request.optString("action")), done)
+            "launch" -> launch(request.optString("package"), done)
             "apps" -> done(apps())
             "screenshot" ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(done)
                 else done(bridgeError("screenshot_requires_android_11"))
             else -> done(bridgeError("unknown_operation"))
         }
+    }
+
+    /**
+     * Answers once the UI has stopped changing, so the next inspection sees the result of the action:
+     * at least [QUIET_MS] after the action and after the last accessibility event, at most [SETTLE_MAX_MS].
+     */
+    private fun settle(result: JSONObject, done: (JSONObject) -> Unit) {
+        if (!result.optBoolean("ok")) return done(result)
+        val start = SystemClock.uptimeMillis()
+        val check = object : Runnable {
+            override fun run() {
+                val now = SystemClock.uptimeMillis()
+                val quietSince = maxOf(start, lastEventAt)
+                if (now - quietSince >= QUIET_MS || now - start >= SETTLE_MAX_MS) {
+                    done(result)
+                } else {
+                    main.postAtTime(this, minOf(quietSince + QUIET_MS, start + SETTLE_MAX_MS))
+                }
+            }
+        }
+        main.postAtTime(check, start + QUIET_MS)
+    }
+
+    private fun activePackage(): String? {
+        val root = rootInActiveWindow ?: return null
+        return root.useNode { root.packageName?.toString() }
     }
 
     private fun roots(allWindows: Boolean): List<AccessibilityNodeInfo> =
@@ -127,10 +172,36 @@ class CoCodeAccessibilityService : AccessibilityService() {
         return if (performGlobalAction(id)) JSONObject().put("ok", true) else bridgeError("action_rejected")
     }
 
-    private fun launch(packageName: String): JSONObject {
-        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return bridgeError("app_not_launchable")
+    /** Succeeds only when the app is still the active window after the UI settles. */
+    private fun launch(packageName: String, done: (JSONObject) -> Unit) {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: return done(bridgeError("app_not_launchable"))
+        val verify: (JSONObject) -> Unit = {
+            done(if (activePackage() == packageName) it else bridgeError("launch_not_foreground", LAUNCH_BLOCKED_DETAIL))
+        }
+        val ok = JSONObject().put("ok", true)
+        var finished = false
+        lateinit var timeout: Runnable
+        val watcher = {
+            if (!finished && activePackage() == packageName) {
+                finished = true
+                main.removeCallbacks(timeout)
+                settle(ok) { verify(it) }
+            }
+            finished
+        }
+        timeout = Runnable {
+            if (!finished) {
+                finished = true
+                launchWatchers.remove(watcher)
+                verify(ok)
+            }
+        }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return JSONObject().put("ok", true)
+        if (!watcher()) {
+            launchWatchers.add(watcher)
+            main.postDelayed(timeout, LAUNCH_MAX_MS)
+        }
     }
 
     private fun apps(): JSONObject {

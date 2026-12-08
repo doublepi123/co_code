@@ -71,8 +71,10 @@ class AndroidBridgeDeviceTest {
             waitFor("accessibility service did not connect") { AndroidBridge.state.value.connected }
 
             // No per-app grant: launching and inspecting any app works as soon as the service is on.
-            assertTrue(call(op("launch").put("package", fixturePackage)).getBoolean("ok"))
-            waitFor("fixture not in front") { activePackage() == fixturePackage }
+            // Every action answers after the screen settles, so each check below reads once, without retrying.
+            val launched = call(op("launch").put("package", fixturePackage))
+            assertTrue(launched.toString(), launched.getBoolean("ok"))
+            assertEquals(fixturePackage, activePackage())
             val initial = inspect()
             assertFalse(initial.toString().contains("BRIDGE_PASSWORD_SECRET"))
             assertTrue(nodes(initial).any { it.optBoolean("redacted") && it.optBoolean("editable") })
@@ -82,22 +84,22 @@ class AndroidBridgeDeviceTest {
                 val clicked = nodeAction(snapshot, button.getInt("id"), "click")
                 assertTrue(clicked.toString(), clicked.getBoolean("ok"))
             }
-            waitFor("both clicks from one snapshot should land") { inspect().toString().contains("Bridge fixture clicks 2") }
+            assertTrue("both clicks from one snapshot should land", inspect().toString().contains("Bridge fixture clicks 2"))
 
             val relabel = node(initial, "Bridge fixture relabel").getInt("id")
             assertTrue(nodeAction(snapshot, relabel, "click").getBoolean("ok"))
-            waitFor("relabel click did not land") { inspect().toString().contains("Bridge fixture relabeled") }
+            assertTrue("relabel click did not land", inspect().toString().contains("Bridge fixture relabeled"))
             assertEquals("node_changed_inspect_again", nodeAction(snapshot, relabel, "click").getString("error"))
 
             val editable = node(initial, "Bridge fixture editable").getInt("id")
             val typed = call(op("node").put("snapshot", snapshot).put("node", editable).put("action", "set_text").put("text", "输入 via bridge"))
             assertTrue(typed.toString(), typed.getBoolean("ok"))
-            waitFor("typed text not visible") { inspect().toString().contains("输入 via bridge") }
+            assertTrue("typed text not visible", inspect().toString().contains("输入 via bridge"))
 
             val bounds = node(inspect(), "Bridge fixture button").getJSONArray("bounds")
             val tap = op("tap").put("x", (bounds.getInt(0) + bounds.getInt(2)) / 2).put("y", (bounds.getInt(1) + bounds.getInt(3)) / 2)
             assertTrue(call(tap).getBoolean("ok"))
-            waitFor("coordinate tap did not land") { inspect().toString().contains("Bridge fixture clicks 3") }
+            assertTrue("coordinate tap did not land", inspect().toString().contains("Bridge fixture clicks 3"))
 
             val screenshot = call(op("screenshot"))
             assertTrue(screenshot.toString().take(200), screenshot.getBoolean("ok"))
@@ -108,14 +110,21 @@ class AndroidBridgeDeviceTest {
 
             val apps = call(op("apps")).getJSONArray("apps").let { array -> (0 until array.length()).map(array::getJSONObject) }
             assertTrue(apps.any { it.getString("package") == "com.android.settings" && it.getBoolean("system") })
-            assertTrue(call(op("launch").put("package", "com.android.settings")).getBoolean("ok"))
-            waitFor("system Settings should be inspectable") { activePackage() == "com.android.settings" }
+            val settings = call(op("launch").put("package", "com.android.settings"))
+            assertTrue(settings.toString(), settings.getBoolean("ok"))
+            assertEquals("com.android.settings", activePackage())
+
+            // A launch the system does not keep in front is reported, not claimed as done.
+            shell("settings put global ${BridgeFixtureActivity.FINISH_ON_RESUME} 1")
+            val blocked = call(op("launch").put("package", fixturePackage))
+            assertEquals(blocked.toString(), "launch_not_foreground", blocked.optString("error"))
+            shell("settings delete global ${BridgeFixtureActivity.FINISH_ON_RESUME}")
+            assertEquals("com.android.settings", activePackage())
 
             assertTrue(call(op("global").put("action", "home")).getBoolean("ok"))
-            waitFor("launcher should be inspectable") {
-                val front = activePackage()
-                front != "com.android.settings" && front != fixturePackage && inspect().getBoolean("ok")
-            }
+            val launcher = activePackage()
+            assertTrue("launcher should be in front, not $launcher", launcher != "com.android.settings" && launcher != fixturePackage)
+            assertTrue(inspect().getBoolean("ok"))
             val all = call(op("inspect").put("all_windows", true))
             assertTrue(all.getJSONArray("windows").length() > 1)
 
@@ -127,6 +136,7 @@ class AndroidBridgeDeviceTest {
             AndroidBridge.start(context, coxSettings)
             assertTrue("enabled bridge survives a runtime restart", inspect().getBoolean("ok"))
         } finally {
+            shell("settings delete global ${BridgeFixtureActivity.FINISH_ON_RESUME}")
             AndroidBridge.stop()
             coxSettings.parentFile?.deleteRecursively()
             shell(if (previous.isNullOrEmpty()) "settings delete secure enabled_accessibility_services"

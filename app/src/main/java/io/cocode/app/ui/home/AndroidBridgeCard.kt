@@ -38,6 +38,13 @@ internal fun AndroidBridgeCard(onOpenTools: () -> Unit, modifier: Modifier = Mod
         Column(Modifier.padding(16.dp)) {
             Text(stringResource(R.string.android_bridge_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.android_bridge_disclosure), style = MaterialTheme.typography.bodySmall)
+            val openAppInfo = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                    )
+                }
+            }
             if (!state.connected) {
                 OutlinedButton(
                     onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } },
@@ -49,13 +56,7 @@ internal fun AndroidBridgeCard(onOpenTools: () -> Unit, modifier: Modifier = Mod
                     color = secondary,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                TextButton(onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
-                        )
-                    }
-                }) { Text(stringResource(R.string.android_bridge_app_info)) }
+                TextButton(onClick = { openAppInfo() }) { Text(stringResource(R.string.android_bridge_app_info)) }
             } else {
                 Row(
                     modifier = Modifier
@@ -82,6 +83,13 @@ internal fun AndroidBridgeCard(onOpenTools: () -> Unit, modifier: Modifier = Mod
                     style = MaterialTheme.typography.bodySmall,
                     color = secondary,
                 )
+                Text(
+                    stringResource(R.string.android_bridge_background_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondary,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                TextButton(onClick = { openAppInfo() }) { Text(stringResource(R.string.android_bridge_app_info)) }
             }
             if (state.runtime) {
                 TextButton(onClick = onOpenTools) { Text(stringResource(R.string.android_bridge_open_tools)) }

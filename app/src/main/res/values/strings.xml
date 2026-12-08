@@ -320,6 +320,7 @@
     <string name="android_bridge_permission">Open Android accessibility settings</string>
     <string name="android_bridge_restricted_hint">If the switch is greyed out: open App info, tap the top-right menu, choose Allow restricted settings, then come back and turn it on.</string>
     <string name="android_bridge_app_info">Open App info</string>
+    <string name="android_bridge_background_hint">If an agent cannot open apps while CoCode is in the background (on Xiaomi: \"Display pop-up windows while running in the background\"), allow it in App info → Other permissions.</string>
     <string name="android_bridge_enabled">Let local agents control this phone</string>
     <string name="android_bridge_ready">Ready. The cocode-android MCP server is added to local Cox automatically; new agent sessions can use it.</string>
     <string name="android_bridge_runtime_required">Start the on-device Cox runtime to use this bridge.</string>

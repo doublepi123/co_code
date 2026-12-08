@@ -317,6 +317,7 @@
     <string name="android_bridge_permission">打开 Android 无障碍设置</string>
     <string name="android_bridge_restricted_hint">如果开关是灰色的：打开应用信息，点右上角菜单，选择「允许受限制的设置」，再回来开启。</string>
     <string name="android_bridge_app_info">打开应用信息</string>
+    <string name="android_bridge_background_hint">如果 Agent 在 CoCode 处于后台时打不开其他应用（小米：「后台弹出界面」），请在应用信息 → 其他权限中允许。</string>
     <string name="android_bridge_enabled">允许本机 Agent 操作手机</string>
     <string name="android_bridge_ready">已就绪。MCP 服务 cocode-android 已自动加入本机 Cox，新开的 Agent 会话即可使用。</string>
     <string name="android_bridge_runtime_required">启动本机 Cox 后才能使用无障碍桥。</string>
