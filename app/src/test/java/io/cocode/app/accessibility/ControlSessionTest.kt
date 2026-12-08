@@ -105,5 +105,8 @@ class ControlSessionTest {
         assertNull(parseCoxThreadLine(line.replace("\"thread\"", "\"other\"")))
         assertNull(parseCoxThreadLine("not json"))
         assertEquals("""{"type":"stop","threadId":"t1"}""", coxStopLine("t1"))
+        // The exact shape Cox's relay sends: thread ids may carry a colon, encoded in the path.
+        val fromCox = """{"type":"thread","threadId":"mcp:abc","title":"Inspect the phone","path":"/env-1/mcp%3Aabc","state":"running","tool":null,"message":null}"""
+        assertEquals(CoxThread("mcp:abc", "Inspect the phone", "/env-1/mcp%3Aabc", CoxRunState.Running, tool = null, message = null), parseCoxThreadLine(fromCox))
     }
 }
