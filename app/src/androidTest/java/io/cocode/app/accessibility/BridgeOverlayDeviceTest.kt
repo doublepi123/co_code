@@ -161,6 +161,19 @@ class BridgeOverlayDeviceTest {
             val thinkingChip = chip()!!
             assertTrue("the thinking pill is centred: $thinkingChip", kotlin.math.abs(thinkingChip.centerX() - screenCenter) <= 2)
 
+            // A slow drag spans several of the overlay's once-a-second refreshes; the pill must follow
+            // the finger all the way, not stop when the pill is redrawn.
+            fun drag(dy: Int) {
+                val from = chip()!!
+                shell("input swipe ${from.centerX()} ${from.centerY()} ${from.centerX()} ${from.centerY() + dy} 2600")
+                instrumentation.waitForIdleSync()
+                val to = chip()!!
+                assertTrue("dragged ${dy}px from $from, ended at $to", abs(to.centerY() - (from.centerY() + dy)) <= 12)
+                assertFalse("a drag is not a tap", expanded())
+            }
+            drag(700)
+            drag(-700)
+
             // The agent never sees the overlay: not in the window list, not in screenshots.
             val all = call(op("inspect").put("all_windows", true))
             val windows = all.getJSONArray("windows").let { list -> (0 until list.length()).map(list::getJSONObject) }
@@ -256,6 +269,8 @@ class BridgeOverlayDeviceTest {
             onMain { AndroidBridge.setAppForeground(false) }
             assertNotNull(chip())
         } finally {
+            context.getSharedPreferences("android_bridge", android.content.Context.MODE_PRIVATE).edit()
+                .remove("overlay_x").remove("overlay_y").apply()
             background.shutdownNow()
             onMain { AndroidBridge.setAppForeground(false) }
             AndroidBridge.stop()

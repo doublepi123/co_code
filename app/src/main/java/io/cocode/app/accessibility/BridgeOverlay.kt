@@ -87,6 +87,12 @@ internal class BridgeOverlay(
     private var expanded = false
     private var untouchable = 0
     private var shown: ControlSession? = null
+    /**
+     * A finger is on the pill or panel. Rebuilding the content then would remove the view that
+     * owns the gesture and end the drag, so content changes wait until the finger lifts.
+     */
+    private var touching = false
+    private var stale = false
     private var now = 0L
 
     /** For the device test: where the pill or panel is on screen, and whether it is expanded. */
@@ -113,9 +119,9 @@ internal class BridgeOverlay(
             shown = null
             return
         }
-        if (shown?.startedAt != wanted.startedAt) expanded = false
+        if (shown?.startedAt != wanted.startedAt && !touching) expanded = false
         shown = wanted
-        rebuildChip(wanted)
+        if (touching) stale = true else rebuildChip(wanted)
         attach()
         stage.phase = wanted.phase
     }
@@ -198,6 +204,8 @@ internal class BridgeOverlay(
     }
 
     private fun detach() {
+        touching = false
+        stale = false
         if (stageRoot.isAttachedToWindow) runCatching { windows.removeViewImmediate(stageRoot) }
         if (chipRoot.isAttachedToWindow) runCatching { windows.removeViewImmediate(chipRoot) }
         attached = false
@@ -210,6 +218,7 @@ internal class BridgeOverlay(
     }
 
     private fun rebuildChip(session: ControlSession) {
+        stale = false
         val content = if (expanded) panel(session) else pill(session)
         chipRoot.removeAllViews()
         chipRoot.addView(content)
@@ -367,6 +376,7 @@ internal class BridgeOverlay(
                     startX = centerOffset
                     startY = chipParams.y
                     dragging = false
+                    touching = true
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -387,6 +397,9 @@ internal class BridgeOverlay(
                         prefs.edit().putInt(KEY_X, centerOffset).putInt(KEY_Y, chipParams.y).apply()
                         view.isPressed = false
                     }
+                    touching = false
+                    // After the click this event may trigger has run, show what changed meanwhile.
+                    view.post { if (!touching && stale) shown?.let(::rebuildChip) }
                     dragging
                 }
                 else -> false
