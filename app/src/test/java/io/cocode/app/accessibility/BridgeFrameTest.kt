@@ -13,8 +13,9 @@ class BridgeFrameTest {
 
     @Test fun rejectsTruncatedAndOverlongFrames() {
         assertNull(readBridgeFrame("partial".byteInputStream()))
-        assertNull(readBridgeFrame(("a".repeat(2048) + "\n").byteInputStream()))
-        assertEquals(2047, readBridgeFrame(("a".repeat(2047) + "\n").byteInputStream())?.length)
+        assertNull(readBridgeFrame(("a".repeat(MAX_BRIDGE_FRAME_BYTES) + "\n").byteInputStream()))
+        val longest = MAX_BRIDGE_FRAME_BYTES - 1
+        assertEquals(longest, readBridgeFrame(("a".repeat(longest) + "\n").byteInputStream())?.length)
     }
 
     @Test(expected = java.nio.charset.CharacterCodingException::class)

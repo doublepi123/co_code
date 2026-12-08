@@ -1,176 +1,173 @@
 package io.cocode.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.content.BroadcastReceiver
-import android.content.Context
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
-import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Path
 import android.os.Build
-import androidx.core.content.ContextCompat
+import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class CoCodeAccessibilityService : AccessibilityService() {
-    private data class Snapshot(
-        val token: String,
-        val window: Int,
-        val targets: MutableList<Target> = mutableListOf(),
-    )
-    private data class Target(val path: List<Int>, val identity: Identity, val actions: Set<String>)
-    private data class Identity(
-        val uniqueId: String?,
-        val resourceId: String?,
-        val className: String?,
-        val text: String,
-        val description: String,
-    )
-
-    private var snapshot: Snapshot? = null
-    private var listeningForLock = false
-    private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) AndroidBridge.revoke()
-        }
-    }
+    private val nodes = BridgeNodes { allWindows -> roots(allWindows) }
+    private lateinit var encoder: ExecutorService
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (!listeningForLock) {
-            ContextCompat.registerReceiver(
-                this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            listeningForLock = true
-        }
+        encoder = Executors.newSingleThreadExecutor()
         AndroidBridge.bind(this)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Cached paths are not authority to act on a changed screen.
-        invalidateSnapshot()
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
-    override fun onInterrupt() = AndroidBridge.revoke()
+    override fun onInterrupt() = Unit
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    override fun onUnbind(intent: Intent?): Boolean {
         AndroidBridge.unbind(this)
+        nodes.clear()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (listeningForLock) unregisterReceiver(screenOff)
-        listeningForLock = false
         AndroidBridge.unbind(this)
+        if (::encoder.isInitialized) encoder.shutdownNow()
         super.onDestroy()
     }
 
-    internal fun invalidateSnapshot() { snapshot = null }
-
-    internal fun inspect(packageName: String): JSONObject {
-        invalidateSnapshot()
-        val root = permittedRoot(packageName) ?: return bridgeError("open_the_granted_app")
-        val current = Snapshot(UUID.randomUUID().toString(), root.windowId)
-        val nodes = JSONArray()
-        var visited = 0
-        var truncated = false
-
-        fun visit(node: AccessibilityNodeInfo, path: List<Int>) {
-            if (++visited > 480 || path.size > 25) {
-                truncated = true
-                return
+    internal fun handle(request: JSONObject, done: (JSONObject) -> Unit) {
+        when (request.optString("op")) {
+            "inspect" -> done(nodes.inspect(request.optBoolean("all_windows")))
+            "node" -> done(nodeAction(request))
+            "tap" -> {
+                val path = Path().apply { moveTo(coordinate(request, "x"), coordinate(request, "y")) }
+                gesture(path, request.optLong("duration_ms", 50), done)
             }
-            if (!allowedNode(node, packageName, current.window)) return
-            // Do not serialize editable contents, descriptions or descendants.
-            if (node.isEditable) return
-            val identity = identity(node)
-            val actions = setOf("click", "scroll_forward", "scroll_backward").filterTo(mutableSetOf()) { op ->
-                node.isEnabled && node.actionList.any { it.id == actionFor(op) }
-            }
-            if (identity.text.isNotEmpty() || identity.description.isNotEmpty() || actions.isNotEmpty()) {
-                val id = current.targets.size
-                current.targets.add(Target(path, identity, actions))
-                nodes.put(
-                    JSONObject().put("id", id).put("text", identity.text)
-                        .put("description", identity.description).put("actions", JSONArray(actions)),
-                )
-            }
-            for (i in 0 until node.childCount) {
-                if (visited >= 480) {
-                    truncated = true
-                    break
+            "swipe" -> {
+                val path = Path().apply {
+                    moveTo(coordinate(request, "x1"), coordinate(request, "y1"))
+                    lineTo(coordinate(request, "x2"), coordinate(request, "y2"))
                 }
-                node.getChild(i)?.let { child -> child.useNode { visit(child, path + i) } }
+                gesture(path, request.optLong("duration_ms", 300), done)
             }
+            "global" -> done(global(request.optString("action")))
+            "launch" -> done(launch(request.optString("package")))
+            "apps" -> done(apps())
+            "screenshot" ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) screenshot(done)
+                else done(bridgeError("screenshot_requires_android_11"))
+            else -> done(bridgeError("unknown_operation"))
         }
-        root.useNode { visit(root, emptyList()) }
-        snapshot = current
-        return JSONObject().put("ok", true).put("snapshot", current.token)
-            .put("package", packageName).put("nodes", nodes).put("truncated", truncated)
     }
 
-    internal fun act(packageName: String, op: String, token: String, id: Int): JSONObject {
-        val current = snapshot ?: return bridgeError("inspect_again")
-        if (current.token != token) return bridgeError("inspect_again")
-        invalidateSnapshot() // At most one mutation per inspection, including failed attempts.
-        val target = current.targets.getOrNull(id) ?: return bridgeError("invalid_node")
-        if (op !in target.actions) return bridgeError("unsupported_node_action")
-        val path = target.path
-        val root = permittedRoot(packageName) ?: return bridgeError("open_the_granted_app")
-        val action = actionFor(op)
-        fun apply(node: AccessibilityNodeInfo, depth: Int): Boolean {
-            if (!allowedNode(node, packageName, current.window) || node.isEditable) return false
-            if (depth == path.size) {
-                return node.refresh() && allowedNode(node, packageName, current.window) &&
-                    !node.isEditable && node.isEnabled && identity(node) == target.identity &&
-                    node.actionList.any { it.id == action } &&
-                    node.performAction(action)
+    private fun roots(allWindows: Boolean): List<AccessibilityNodeInfo> =
+        if (allWindows) {
+            windows.mapNotNull { window ->
+                try { window.root } finally {
+                    @Suppress("DEPRECATION")
+                    window.recycle()
+                }
             }
-            val child = node.getChild(path[depth]) ?: return false
-            return child.useNode { apply(child, depth + 1) }
+        } else {
+            listOfNotNull(rootInActiveWindow)
         }
-        return if (root.useNode { apply(root, 0) }) JSONObject().put("ok", true)
-            else bridgeError("action_rejected_inspect_again")
-    }
 
-    private fun permittedRoot(packageName: String): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
-        val window = root.window
-        val permitted = try {
-            window?.type == AccessibilityWindowInfo.TYPE_APPLICATION && window.isActive &&
-                root.packageName?.toString() == packageName
-        } finally {
-            @Suppress("DEPRECATION")
-            window?.recycle()
+    private fun nodeAction(request: JSONObject): JSONObject {
+        val action = request.optString("action")
+        val text = if (request.has("text")) request.getString("text") else null
+        if (!request.has("node")) {
+            // Typing without a node goes to the input that currently has focus.
+            if (action != "set_text") return bridgeError("invalid_node")
+            val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return bridgeError("no_focused_input")
+            return focused.useNode { perform(focused, action, text) }
         }
-        if (permitted) return root
-        root.useNode {}
-        return null
+        val snapshot = if (request.has("snapshot")) request.getString("snapshot") else null
+        return nodes.act(snapshot, request.getInt("node"), action, text)
     }
 
-    private fun allowedNode(node: AccessibilityNodeInfo, packageName: String, windowId: Int): Boolean =
-        node.windowId == windowId && node.packageName?.toString() == packageName &&
-            node.isVisibleToUser && !node.isPassword &&
-            (Build.VERSION.SDK_INT < 34 || !node.isAccessibilityDataSensitive)
-
-    private fun identity(node: AccessibilityNodeInfo) = Identity(
-        uniqueId = if (Build.VERSION.SDK_INT >= 33) node.uniqueId else null,
-        resourceId = node.viewIdResourceName,
-        className = node.className?.toString(),
-        text = node.text?.take(160)?.toString().orEmpty(),
-        description = node.contentDescription?.take(160)?.toString().orEmpty(),
-    )
-
-    private fun actionFor(op: String): Int = when (op) {
-        "click" -> AccessibilityNodeInfo.ACTION_CLICK
-        "scroll_forward" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-        "scroll_backward" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        else -> error("Unsupported operation")
+    private fun coordinate(request: JSONObject, key: String): Float {
+        val value = request.getDouble(key)
+        require(value >= 0) { "$key must not be negative" }
+        return value.toFloat()
     }
 
-    @Suppress("DEPRECATION")
-    private inline fun <T> AccessibilityNodeInfo.useNode(block: () -> T): T =
-        try { block() } finally { recycle() }
+    private fun gesture(path: Path, durationMs: Long, done: (JSONObject) -> Unit) {
+        val duration = durationMs.coerceIn(1, GestureDescription.getMaxGestureDuration())
+        val description = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
+        val callback = object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) = done(JSONObject().put("ok", true))
+            override fun onCancelled(gestureDescription: GestureDescription?) = done(bridgeError("gesture_cancelled"))
+        }
+        if (!dispatchGesture(description, callback, null)) done(bridgeError("gesture_rejected"))
+    }
+
+    private fun global(action: String): JSONObject {
+        val id = when (action) {
+            "back" -> GLOBAL_ACTION_BACK
+            "home" -> GLOBAL_ACTION_HOME
+            "recents" -> GLOBAL_ACTION_RECENTS
+            "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+            "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
+            "power_dialog" -> GLOBAL_ACTION_POWER_DIALOG
+            "lock_screen" ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN
+                else return bridgeError("lock_screen_requires_android_9")
+            else -> return bridgeError("unknown_global_action")
+        }
+        return if (performGlobalAction(id)) JSONObject().put("ok", true) else bridgeError("action_rejected")
+    }
+
+    private fun launch(packageName: String): JSONObject {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return bridgeError("app_not_launchable")
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return JSONObject().put("ok", true)
+    }
+
+    private fun apps(): JSONObject {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val found = packageManager.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .map { info ->
+                JSONObject().put("package", info.packageName)
+                    .put("label", packageManager.getApplicationLabel(info).toString())
+                    .put("system", info.flags and ApplicationInfo.FLAG_SYSTEM != 0)
+            }
+            .sortedBy { it.getString("label").lowercase() }
+        return JSONObject().put("ok", true).put("apps", JSONArray(found))
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun screenshot(done: (JSONObject) -> Unit) {
+        takeScreenshot(Display.DEFAULT_DISPLAY, encoder, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val buffer = result.hardwareBuffer
+                val bitmap = try {
+                    Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                } finally {
+                    buffer.close()
+                } ?: return done(bridgeError("screenshot_failed"))
+                val jpeg = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                done(
+                    JSONObject().put("ok", true).put("mime", "image/jpeg")
+                        .put("width", bitmap.width).put("height", bitmap.height)
+                        .put("data", Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)),
+                )
+                bitmap.recycle()
+            }
+
+            override fun onFailure(errorCode: Int) = done(bridgeError("screenshot_failed", "code $errorCode"))
+        })
+    }
 }

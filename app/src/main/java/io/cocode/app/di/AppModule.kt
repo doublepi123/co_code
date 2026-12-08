@@ -153,7 +153,12 @@ val appModule =
                     bindsForStart = { storage.prepareForStart() },
                     onStarted = { binds -> storage.recordStarted(binds) },
                     runtimeToolBinds = {
-                        runCatching { io.cocode.app.accessibility.AndroidBridge.start(context) }
+                        runCatching {
+                            io.cocode.app.accessibility.AndroidBridge.start(
+                                context,
+                                coxSettings = File(paths.home, ".cox/userdata/settings.json"),
+                            )
+                        }
                             .getOrElse {
                                 Log.w("CoCodeRuntime", "Optional Android accessibility bridge unavailable")
                                 emptyList()

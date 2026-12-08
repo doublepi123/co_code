@@ -9,22 +9,29 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class BridgeFixtureActivity : Activity() {
+    private var clicks = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
             isFocusableInTouchMode = true
-            val result = TextView(context).apply { text = "Bridge fixture ready" }
+            val result = TextView(context).apply { text = "Bridge fixture clicks 0" }
             addView(result)
             addView(Button(context).apply {
                 text = "Bridge fixture button"
-                setOnClickListener { result.text = "Bridge fixture clicked" }
+                setOnClickListener { result.text = "Bridge fixture clicks ${++clicks}" }
             })
-            addView(EditText(context).apply { setText("DO_NOT_SERIALIZE_EDITABLE") })
+            addView(Button(context).apply {
+                text = "Bridge fixture relabel"
+                setOnClickListener { text = "Bridge fixture relabeled" }
+            })
+            addView(EditText(context).apply { setText("Bridge fixture editable") })
             addView(EditText(context).apply {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setText("DO_NOT_SERIALIZE_PASSWORD")
+                setText("BRIDGE_PASSWORD_SECRET")
             })
             requestFocus()
         })

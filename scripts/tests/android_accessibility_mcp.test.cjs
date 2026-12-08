@@ -9,7 +9,7 @@ const { randomUUID } = require("node:crypto");
 const net = require("node:net");
 const readline = require("node:readline");
 
-test("MCP discovery, bounded validation and native round trips", { timeout: 10000 }, async (t) => {
+test("MCP discovery, validation, native round trips and queued calls", { timeout: 10000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "cocode-mcp-test-"));
   const script = join(directory, "mcp.cjs");
   copyFileSync(join(__dirname, "../../app/src/main/assets/android-accessibility-mcp.cjs"), script);
@@ -18,16 +18,20 @@ test("MCP discovery, bounded validation and native round trips", { timeout: 1000
   writeFileSync(join(directory, "address"), serverAddress);
   const snapshot = randomUUID();
   const calls = [];
-  let granted = false;
+  let enabled = false;
+  let releaseFirst;
+  const firstHeld = new Promise((resolve) => { releaseFirst = resolve; });
   // Abstract Unix sockets are Linux-only (Android uses Linux). Still test MCP discovery and
   // fail-closed behavior when the native listener cannot be simulated on the host.
   const native = process.platform === "linux" ? net.createServer((socket) => {
     const reader = readline.createInterface({ input: socket });
-    reader.once("line", (line) => {
+    reader.once("line", async (line) => {
       const req = JSON.parse(line);
       calls.push(req);
-      const result = !granted ? { ok: false, error: "native_grant_required" }
+      if (req.op === "tap" && req.x === 1) await firstHeld;
+      const result = !enabled ? { ok: false, error: "bridge_disabled" }
         : req.op === "inspect" ? { ok: true, snapshot, nodes: [{ id: 3, text: "示例" }] }
+        : req.op === "screenshot" ? { ok: true, mime: "image/jpeg", width: 2, height: 4, data: "AAEC" }
         : { ok: true };
       socket.end(JSON.stringify(result) + "\n");
     });
@@ -44,44 +48,84 @@ test("MCP discovery, bounded validation and native round trips", { timeout: 1000
     rmSync(directory, { recursive: true, force: true });
   });
   const reader = readline.createInterface({ input: mcp.stdout });
-  const responses = reader[Symbol.asyncIterator]();
+  const waiting = new Map();
+  reader.on("line", (line) => {
+    const reply = JSON.parse(line);
+    const key = reply.id ?? "null";
+    waiting.get(key)?.(reply);
+    waiting.delete(key);
+  });
+  const next = (key) => new Promise((resolve) => waiting.set(key, resolve));
   let requestId = 0;
-  async function send(method, params) {
+  function send(method, params) {
     const id = ++requestId;
+    const reply = next(id);
     mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    const reply = JSON.parse((await responses.next()).value);
-    assert.equal(reply.id, id);
     return reply;
   }
   const call = (name, args) => send("tools/call", { name, arguments: args });
   assert.equal((await send("initialize", { protocolVersion: "2025-06-18" })).result.protocolVersion, "2025-06-18");
   mcp.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
-  assert.deepEqual((await send("tools/list")).result.tools.map((entry) => entry.name),
-    ["android_inspect", "android_click", "android_scroll"]);
+  assert.deepEqual((await send("tools/list")).result.tools.map((entry) => entry.name), [
+    "android_inspect", "android_screenshot", "android_click", "android_long_click", "android_scroll",
+    "android_set_text", "android_tap", "android_swipe", "android_global_action", "android_launch_app",
+    "android_list_apps",
+  ]);
   for (const [name, args] of [
-    ["android_click", { snapshot, node: -1 }],
-    ["android_click", { snapshot, node: 0, x: 1 }],
-    ["android_scroll", { snapshot, node: 0, direction: "left" }],
+    ["android_click", { node: -1 }],
+    ["android_click", { node: 1.5 }],
+    ["android_click", { node: 0, x: 1 }],
+    ["android_scroll", { node: 0, direction: "left" }],
+    ["android_set_text", { node: 0 }],
+    ["android_tap", { x: -1, y: 0 }],
+    ["android_swipe", { x1: 0, y1: 0, x2: 1 }],
+    ["android_global_action", { action: "reboot" }],
+    ["android_launch_app", { package: "" }],
     ["android_inspect", { package: "not.allowed" }],
     ["android_type_text", {}],
-  ]) assert.equal((await call(name, args)).error.code, -32602);
+  ]) assert.equal((await call(name, args)).error.code, -32602, name);
   assert.deepEqual(calls, []);
 
   assert.equal((await call("android_inspect", {})).result.isError, true);
   if (native) {
-    assert.deepEqual(calls, [{ op: "inspect" }]);
-    granted = true;
-    const inspect = (await call("android_inspect", {})).result;
+    assert.deepEqual(calls, [{ op: "inspect", all_windows: false }]);
+    enabled = true;
+    const inspect = (await call("android_inspect", { all_windows: true })).result;
     assert.equal(JSON.parse(inspect.content[0].text).nodes[0].text, "示例");
-    await call("android_click", { snapshot, node: 3 });
+    await call("android_click", { node: 3 });
     await call("android_scroll", { snapshot, node: 3, direction: "backward" });
+    await call("android_set_text", { text: "你好" });
+    await call("android_global_action", { action: "home" });
+    await call("android_launch_app", { package: "com.example.app" });
+    assert.deepEqual(calls.slice(-6), [
+      { op: "inspect", all_windows: true },
+      { op: "node", action: "click", node: 3 },
+      { op: "node", action: "scroll_backward", node: 3, snapshot },
+      { op: "node", action: "set_text", text: "你好" },
+      { op: "global", action: "home" },
+      { op: "launch", package: "com.example.app" },
+    ]);
+
+    const image = (await call("android_screenshot", {})).result;
+    assert.deepEqual(image.content[0], { type: "image", data: "AAEC", mimeType: "image/jpeg" });
+    assert.deepEqual(JSON.parse(image.content[1].text), { ok: true, width: 2, height: 4 });
+
+    // A second call made while the first is pending waits for it instead of failing.
+    const first = call("android_tap", { x: 1, y: 2 });
+    const second = call("android_swipe", { x1: 0, y1: 0, x2: 5, y2: 5, duration_ms: 200 });
+    // The ping reply proves the adapter has already read the second call while the first is held.
+    assert.deepEqual((await send("ping")).result, {});
+    releaseFirst();
+    assert.equal((await first).result.isError, undefined);
+    assert.equal((await second).result.isError, undefined);
     assert.deepEqual(calls.slice(-2), [
-      { op: "click", snapshot, node: 3 },
-      { op: "scroll_backward", snapshot, node: 3 },
+      { op: "tap", x: 1, y: 2 },
+      { op: "swipe", x1: 0, y1: 0, x2: 5, y2: 5, duration_ms: 200 },
     ]);
   }
 
-  mcp.stdin.write("a".repeat(33000) + "\n");
-  assert.equal(JSON.parse((await responses.next()).value).error.code, -32700);
+  const tooLarge = next("null");
+  mcp.stdin.write("a".repeat(1024 * 1024 + 1) + "\n");
+  assert.equal((await tooLarge).error.code, -32700);
   assert.deepEqual((await send("ping")).result, {});
 });

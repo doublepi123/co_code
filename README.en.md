@@ -18,7 +18,7 @@ CoCode is derived from AndChamber (MIT) and runs **Cox** in an Alpine Linux envi
 
 Runtime errors are notified natively; agent notifications from the web UI are not implemented yet.
 
-Android optionally exposes an [accessibility bridge](docs/android-accessibility-bridge.md) for the on-device Cox only, with no grant by default.
+Android provides an [accessibility bridge](docs/android-accessibility-bridge.md): once you enable the service, on-device Cox agents can read the screen, take screenshots, tap, type and open apps; the MCP server registers itself.
 
 ### Runtime composition
 
